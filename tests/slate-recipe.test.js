@@ -10,7 +10,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { makeDocument, click, key, pointer, makeTimers, makeCommands } = require("../tools/slate-test/fake-dom.js");
+const { makeDocument, click, key, pointer, makeTimers, makeCommands, makeEvent } = require("../tools/slate-test/fake-dom.js");
+const rundown = require("../station/station-rundown.js");
 const recipe = require("../slate/slate-recipe.js");
 const source = require("../slate/slate-source.js");
 const contract = require("../station-command-contract.js");
@@ -61,7 +62,8 @@ function boot(options) {
     print: printer,
     recipes: settings.recipes === undefined ? null : settings.recipes,
     tier: settings.tier || (settings.phone ? () => ({ input: "touch", width: "phone" }) : (settings.touch ? () => ({ input: "touch", width: "wide" }) : undefined)),
-    scan: settings.scan
+    scan: settings.scan,
+    now: settings.now
   });
   doc.body.appendChild(view.element);
   return { doc, timers, commands, committed, said, printed, view, setReadOnly: value => { readOnly = value; }, setTrackingMode: value => { trackingMode = value; } };
@@ -2378,4 +2380,90 @@ test("Clear recipe blanks every hopper of the shown tab into the draft - nothing
   click(bulkFootOf(empty.view).querySelector("[data-slate-bulk-do='clear']"));
   assert.equal(empty.said[empty.said.length - 1], recipe.CLEAR_EMPTY);
   assert.equal(empty.view.bulk().changes, 0);
+});
+
+/* ----------------------------------------------------------------------
+ *   Time to empty, over a badge
+ * -------------------------------------------------------------------- */
+
+const badgeTitle = (view, id, which) => row(view, id, which).querySelector(".slate-hopper__id").getAttribute("title");
+/* A1 made round: 1000 lb/hr x 50% x 40% = 200 lb/hr, 500 lb -> 2h 30m. */
+function runningAt(mutate) {
+  return snap => {
+    snap.job.lineRate = 1000;
+    snap.layers[0].layerPct = 50;
+    Object.assign(snap.layers[0].hoppers[0], { resinName: "HX204", pct: 40, weight: 500, effectiveWeight: 500, track: false, pumpOff: false });
+    if (mutate) mutate(snap, snap.layers[0].hoppers[0]);
+  };
+}
+/* A1's tooltip after a values publish. */
+function badgeAfter(view, mutate) {
+  view.update(resolvedFrom(runningAt(mutate)), { kind: "values" });
+  return badgeTitle(view, "A1");
+}
+
+test("a Current badge's tooltip is the hopper's time to empty, tracked or not; a plan's badge and an empty hopper's carry none", () => {
+  const { view, commands } = boot({ trackingMode: "manual" });
+  view.update(withPlan(runningAt()), { kind: "structural" });
+  assert.equal(badgeTitle(view, "A1"), "Time to empty: 2h 30m");
+  assert.equal(badgeTitle(view, "A1", "next"), null);
+  assert.equal(badgeTitle(view, "A4"), null);
+  view.update(withPlan(runningAt((snap, hopper) => { hopper.track = true; })), { kind: "values" });
+  assert.equal(badgeTitle(view, "A1"), "Time to empty: 2h 30m");
+  assert.equal(commands.calls.length, 0, "the tooltip wrote to the line");
+});
+
+test("the tooltip follows the line's rate, the weight and the layer's share, and goes with the resin", () => {
+  const { view } = boot();
+  view.update(resolvedFrom(runningAt()), { kind: "structural" });
+  assert.equal(badgeAfter(view, snap => { snap.job.lineRate = 500; }), "Time to empty: 5h 00m");
+  assert.equal(badgeAfter(view, (snap, hopper) => { hopper.effectiveWeight = 100; }), "Time to empty: 30m");
+  assert.equal(badgeAfter(view, snap => { snap.layers[0].layerPct = 25; }), "Time to empty: 5h 00m");
+  assert.equal(badgeAfter(view, (snap, hopper) => { hopper.resinName = ""; }), null);
+});
+
+test("with no estimate the tooltip says why", () => {
+  const { view } = boot();
+  view.update(resolvedFrom(runningAt()), { kind: "structural" });
+  assert.equal(badgeAfter(view, snap => { snap.job.lineRate = 0; }), "Time to empty unavailable: no output");
+  assert.equal(badgeAfter(view, snap => { snap.layers[0].layerPct = 0; }), "Time to empty unavailable: no layer share");
+  assert.equal(badgeAfter(view, (snap, hopper) => { hopper.pct = 0; }), "Time to empty unavailable: no blend");
+  assert.equal(badgeAfter(view, (snap, hopper) => { hopper.effectiveWeight = 0; }), "Time to empty unavailable: no weight");
+});
+
+test("under a finger the badge carries no tooltip, and a move to a mouse brings it", () => {
+  let input = "touch";
+  const { view } = boot({ tier: () => ({ input, width: "wide" }) });
+  view.update(resolvedFrom(runningAt()), { kind: "structural" });
+  assert.equal(badgeTitle(view, "A1"), null);
+  input = "pointer";
+  view.refresh();
+  assert.equal(badgeTitle(view, "A1"), "Time to empty: 2h 30m");
+});
+
+test("once the pump is off the tooltip counts down from the recorded moment, read afresh as the mouse arrives, and says when it should have run out", () => {
+  const T0 = new Date(2026, 0, 5, 8, 0).getTime();
+  const MIN = 60 * 1000;
+  const clock = at => rundown.formatClock(at);
+  let at = T0;
+  const { view } = boot({ now: () => at });
+  const off = pumpOffAt => runningAt((snap, hopper) => { Object.assign(hopper, { track: true, pumpOff: true, pumpOffAt }); });
+  view.update(resolvedFrom(off(T0)), { kind: "structural" });
+  const hover = () => { row(view, "A1").querySelector(".slate-hopper__id").dispatchEvent(makeEvent("mouseenter")); return badgeTitle(view, "A1"); };
+  assert.equal(badgeTitle(view, "A1"), `Empty in 2h 30m (${clock(T0 + 150 * MIN)})`);
+  at = T0 + 78 * MIN;
+  assert.equal(hover(), `Empty in 1h 12m (${clock(T0 + 150 * MIN)})`);
+  at = T0 + 151 * MIN;
+  assert.equal(hover(), `Should be empty since ${clock(T0 + 150 * MIN)}`);
+
+  // Another device's clock ahead of this one: never more than the full run-down.
+  at = T0;
+  view.update(resolvedFrom(off(T0 + 10 * MIN)), { kind: "values" });
+  assert.equal(badgeTitle(view, "A1"), `Empty in 2h 30m (${clock(T0 + 150 * MIN)})`);
+  // No moment recorded: the duration, and what it runs from.
+  view.update(resolvedFrom(off(null)), { kind: "values" });
+  assert.equal(badgeTitle(view, "A1"), "Time to empty: 2h 30m from pump-off");
+  // The pump back on: the plain duration again.
+  view.update(resolvedFrom(runningAt()), { kind: "values" });
+  assert.equal(badgeTitle(view, "A1"), "Time to empty: 2h 30m");
 });

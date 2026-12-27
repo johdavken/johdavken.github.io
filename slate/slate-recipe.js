@@ -91,11 +91,12 @@
     pick("PolynSlateRecipeDraft", "./slate-recipe-draft.js"),
     pick("PolynSlateRecipeForm", "./slate-recipe-form.js"),
     pick("PolynSlateRecipeBook", "./slate-recipe-book.js"),
-    pick("PolynSlateWeights", "./slate-weights.js")
+    pick("PolynSlateWeights", "./slate-weights.js"),
+    pick("PolynStationRundown", "../station/station-rundown.js")
   );
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.PolynSlateRecipe = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (trackingModule, lineModule, sourceModule, actionsModule, planModule, searchModule, dragModule, menuModule, printModule, bookModule, draftModule, formModule, bookViewModule, weightsModule) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (trackingModule, lineModule, sourceModule, actionsModule, planModule, searchModule, dragModule, menuModule, printModule, bookModule, draftModule, formModule, bookViewModule, weightsModule, rundownModule) {
   "use strict";
 
   /* A press outside, by the shared rule - a finger closes on a still
@@ -210,6 +211,35 @@
     };
   }
 
+  /* The badge's tooltip on Current: how long the hopper's weight lasts at
+   * the line's rate - the Timeline's own run-down (station-rundown.js),
+   * asked for every hopper with a resin, tracked or not. With the pump on
+   * it is a duration from the weight as entered, as the Timeline states it,
+   * and does not count down. Once the pump is off, the hopper is running
+   * out: it counts down from the moment the application recorded, or, with
+   * none recorded, says the duration is from pump-off. Where there is no
+   * estimate, why; nothing on an empty hopper. */
+  function timeToEmptyTitle(state, layerPct, job, now) {
+    if (!rundownModule || !state || !String(state.resinName || "").trim()) return "";
+    const run = rundownModule.hopperRundown({
+      track: true,
+      effectiveWeight: state.effectiveWeight,
+      pct: state.pct,
+      layerPct,
+      lineRate: job ? job.lineRate : 0
+    });
+    if (!Number.isFinite(run.durationMs)) return `Time to empty unavailable: ${rundownModule.reasonLabel(run.reason).toLowerCase()}`;
+    const full = `Time to empty: ${rundownModule.formatRemaining(run.durationMs)}`;
+    if (!state.pumpOff) return full;
+    if (!(state.pumpOffAt > 0)) return `${full} from pump-off`;
+    // Another device's clock may run ahead of this one: never more than full.
+    const at = Number.isFinite(now) ? now : Date.now();
+    const emptyAt = Math.min(state.pumpOffAt, at) + run.durationMs;
+    return emptyAt > at
+      ? `Empty in ${rundownModule.formatRemaining(emptyAt - at)} (${rundownModule.formatClock(emptyAt)})`
+      : `Should be empty since ${rundownModule.formatClock(emptyAt)}`;
+  }
+
   function subtitleFor(resolved) {
     const model = resolved && resolved.line;
     if (!model) return "No recipe to show.";
@@ -228,6 +258,7 @@
    * @param {function} [ctx.trackingMode] () -> "automatic"|"assisted"|"manual" (automatic by default)
    * @param {function} [ctx.resins]      () -> the resin catalog
    * @param {object} [ctx.timers]        { setTimeout, clearTimeout }
+   * @param {function} [ctx.now]         () -> epoch ms, for a badge's countdown
    * @param {object} [ctx.print]         a printer (slate-print.js's create) - built here by default
    * @param {object|function} [ctx.recipes]  the recipes bridge (or () -> it), for "Save as recipe"
    * @param {function} [ctx.validate]    the application's validateHopperPercentages, for the bulk edit's totals
@@ -240,6 +271,7 @@
     const timers = settings.timers || { setTimeout, clearTimeout };
     const readOnly = typeof settings.readOnly === "function" ? settings.readOnly : () => false;
     const resins = typeof settings.resins === "function" ? settings.resins : () => [];
+    const now = typeof settings.now === "function" ? settings.now : () => Date.now();
     const guard = () => ({ readOnly: !!readOnly() });
     const trackingMode = typeof settings.trackingMode === "function" ? settings.trackingMode : () => trackingModule.DEFAULT_MODE;
     const modeNow = () => trackingModule.modeOf(trackingMode());
@@ -530,6 +562,7 @@
       row.appendChild(entry.other);
       row.appendChild(entry.note);
       row.appendChild(entry.grip);
+      if (body.recipe === "current") id.addEventListener("mouseenter", () => paintTimeToEmpty(entry));
       paintHandle(entry);
       paintRow(entry, cells, null);
       return entry;
@@ -573,6 +606,23 @@
       const changed = !!entry.last && ["resin", "pct", "weight", "smart", "track", "pumpOff", "assigned"].some(key => last[key] !== cells[key]);
       entry.last = cells;
       return changed;
+    }
+
+    /* Time to empty over each of Current's badges, for a mouse; a finger
+     * has no hover, and the plan has no weight to run down. From what is on
+     * the line: a draft counts once it is applied. Written on every
+     * publish, and again as the mouse arrives (below), so a countdown is
+     * right when it is read without a timer to keep it so. */
+    function paintTimeToEmpty(entry) {
+      const state = sourceModule.stateFor(current, "current");
+      const layer = state.layers[entry.layer];
+      const title = touch() ? "" : timeToEmptyTitle(state.hoppers[`${entry.layer}:${entry.index}`], layer ? layer.layerPct : 0, current && current.job, now());
+      if (title) entry.idCell.setAttribute("title", title);
+      else entry.idCell.removeAttribute("title");
+    }
+
+    function paintTimesToEmpty() {
+      for (const entry of bodies.current.rows.values()) paintTimeToEmpty(entry);
     }
 
     function buildHead(body, layer, resolved, share) {
@@ -1952,6 +2002,7 @@
       }
       applyAbilities();
       paintCompare();
+      paintTimesToEmpty();
       applyMarks(marks);
       if (bookView) bookView.update(resolved);
       if (weightsView) weightsView.update(resolved, meta);
@@ -1973,6 +2024,7 @@
       if (weightsView) weightsView.refresh();
       applyAbilities();
       paintCompare();
+      paintTimesToEmpty();
       ensureForm();
       scheduleAutoTrack();
     }
@@ -2015,6 +2067,6 @@
     DRAFT_IDLE, DRAFT_BUSY, NONE_PICKED, GRIP_TITLE, CLEAR_LABEL, CLEAR_EMPTY, EMPTY_LABEL, EMPTY_NONE,
     RECIPES, RECIPE_LABEL, RESET_LABEL, RESET_ARMED_LABEL, RESET_ARM_MS, PROMOTE_ARMED_LABEL, SAVE_LABEL, SAVE_ENTRY_LABEL, BOOK_LABEL, WEIGHTS_LABEL, EMPTY, NO_PLAN, CHANGED_UNDERNEATH, ABANDONED,
     BULK_LABEL, BULK_BUSY, BULK_NO_ROWS, BULK_ABANDONED, BULK_READ_ONLY, BULK_NO_BRIDGE, BULK_SWITCH, BULK_HINT, FILL_NOTHING, FILL_NONE, discardLabel, discardedNote, selectedLabel,
-    formatPct, formatWeight, cellsFor, subtitleFor, create
+    formatPct, formatWeight, cellsFor, timeToEmptyTitle, subtitleFor, create
   });
 });
