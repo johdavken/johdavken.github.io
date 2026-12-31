@@ -460,6 +460,11 @@
           setStatus("Pending", "The shared active job could not be read. Changes are safe on this device and will retry.");
           return;
         }
+        // The operator can edit again while the stale save is still in flight.
+        // That edit replaces the queued item, so resolve what is queued now:
+        // continuing with the copy that was sent would back up, and on "keep
+        // this device's version" re-upload, a job missing the newest edit.
+        pending = store.getOutbox().activeJobs[selectedId()] || pending;
         // A queued item can survive a page refresh from before the client-side
         // no-op guard ran. If it is semantically identical to the current
         // remote row, this is a stale-revision no-op, not a real operator

@@ -966,6 +966,49 @@ test("an authoritative conflict reply still preserves local work and opens confl
   assert.equal(sync.getState().pendingCount, 0, "accepting the remote winner settles the stale outbox item");
 });
 
+test("keeping this device's version uploads an edit made while the stale save was in flight", async () => {
+  const rows = workspaceFixtures({ id: "ws-a", name: "Line A" });
+  const harness = fakeRealtimeClient(rows);
+  const storage = memoryStorage();
+  let lineRate = 200;
+  let offered = null;
+  const sync = require("../cloud-sync.js").create({
+    config: { enabled: true, url: "https://example.supabase.co", publishableKey: "key" },
+    syncStorage: require("../sync-storage.js"),
+    storage,
+    supabaseLibrary: { createClient: ()=>harness.client },
+    adapter: {
+      ...fakeAdapter(()=>activeJobPayload({ lineRate })),
+      resolveActiveConflict: async conflict=>{ offered = conflict; return "local"; }
+    },
+    activeJob: require("../active-job.js")
+  });
+  await sync.initialize();
+
+  const row = rows.active_jobs[0];
+  Object.assign(row, { payload: activeJobPayload({ lineRate: 900 }), revision: 5, last_operation_id: "other-device" });
+  let releaseFirst;
+  const firstReply = new Promise(resolve=>{ releaseFirst = resolve; });
+  harness.client.rpc = async (name, args)=>{
+    if (name !== "update_active_job") return { data: null, error: null };
+    if (args.p_expected_revision === row.revision){
+      Object.assign(row, { payload: args.p_payload, revision: row.revision + 1, last_operation_id: args.p_operation_id });
+    } else await firstReply;
+    return { data: [{ workspace_id: row.workspace_id, payload: row.payload, revision: row.revision, operation_id: row.last_operation_id }], error: null };
+  };
+
+  sync.notifyActiveJobMutation({ immediate: true, kind: "edit" });
+  await new Promise(resolve=>setTimeout(resolve, 0));
+  lineRate = 250;
+  sync.notifyActiveJobMutation({ kind: "edit" });
+  releaseFirst();
+  await new Promise(resolve=>setTimeout(resolve, 1200));
+
+  assert.equal(offered.local.lineRate, 250, "the operator is asked about what is on the screen");
+  assert.equal(row.payload.lineRate, 250, "the newest edit reaches the shared job");
+  assert.equal(sync.getState().pendingCount, 0);
+});
+
 test("a runaway conflict cycle trips the breaker instead of writing forever", async () => {
   // Each notify carries a different payload, so the existing no-op guard
   // cannot be what stops it - only the breaker can.

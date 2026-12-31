@@ -31,6 +31,8 @@ If `join_workspace` reports an ambiguous `workspace_id`, apply [`migrations/2026
 
 Apply [`migrations/202608040001_active_job_noop_guard.sql`](migrations/202608040001_active_job_noop_guard.sql), [`migrations/202608050001_regrant_update_active_job.sql`](migrations/202608050001_regrant_update_active_job.sql), and [`migrations/202608150001_active_job_stale_noop_guard.sql`](migrations/202608150001_active_job_stale_noop_guard.sql) in that order after the initial line-sync migration. The last migration makes an upload that already equals the shared active job a read-only success even when its cached revision is stale; differing payloads retain normal optimistic-concurrency conflicts.
 
+[`migrations/202608250001_active_job_conflict_circuit_breaker.sql`](migrations/202608250001_active_job_conflict_circuit_breaker.sql) later made a stale, different payload return the winning row instead of raising, but its conflict step failed with an ambiguous `workspace_id` every time it ran. [`migrations/202612310001_fix_active_job_conflict_guard.sql`](migrations/202612310001_fix_active_job_conflict_guard.sql) corrects it. `tests/active-job-conflict-database.test.js` runs the function in a throwaway local Postgres; its header says how.
+
 ## Android beta access requests
 
 Run [`migrations/202608220001_beta_applicants.sql`](migrations/202608220001_beta_applicants.sql) to create `public.beta_applicants`, which backs the "Request beta access" banner in Help and the Beta Applicants admin panel. It is postdated the 2026-08-20 ledger baseline, so `db push` applies it.
