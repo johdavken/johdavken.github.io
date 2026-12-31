@@ -2,7 +2,7 @@
 
 /* slate-recipe-form.js: one tab of the Recipe section as a form - the
  * fields that stand in for the cells, what Enter and a suggestion do,
- * the blank that clears, H1's preview, a foreign rebase, and the
+ * the blank that clears, the balance as it is typed, a foreign rebase, and the
  * restore on destroy. Built over a body shaped as the section's. */
 
 const test = require("node:test");
@@ -62,22 +62,23 @@ function boot(options) {
     resins: () => CATALOG,
     sameResin: source.sameResin,
     validate: validation.validateHopperPercentages,
+    balance: validation.balanceHopperBlends,
     onChange: () => changes.push(view.changes().length),
     onLast: () => { lastCount += 1; }
   });
   return { doc, body, view, changes, last: () => lastCount, row: id => body.el.querySelector(`[data-hopper='${id}']`) };
 }
 
+const blends = (row, layer) => [1, 2, 3, 4, 5, 6].map(n => row(`${layer}${n}`).querySelector(".slate-hopper__draft-pct").value);
 const typed = (input, value) => { input.value = value; input.dispatchEvent({ type: "input" }); };
 
-test("the fields stand in every row's resin and blend cells, seeded with what is shown; H1 has a preview instead of a blend field; the cells are hidden, never rewritten", () => {
+test("the fields stand in every row's resin and blend cells, seeded with what is shown; H1 included; the cells are hidden, never rewritten", () => {
   const { body, view, row } = boot();
   assert.ok(body.el.classList.contains("is-drafting"));
   const a1 = row("A1");
   const a2 = row("A2");
   assert.equal(a1.querySelector(".slate-hopper__draft-resin").value, "HX204");
-  assert.equal(a1.querySelector(".slate-hopper__draft-pct"), null, "H1 got a blend field");
-  assert.equal(a1.querySelector(".slate-hopper__draft-h1").textContent, "60%");
+  assert.equal(a1.querySelector(".slate-hopper__draft-pct").value, "60");
   assert.equal(a2.querySelector(".slate-hopper__draft-resin").value, "LD105");
   assert.equal(a2.querySelector(".slate-hopper__draft-pct").value, "30");
   assert.equal(row("A4").querySelector(".slate-hopper__draft-resin").value, "");
@@ -86,9 +87,9 @@ test("the fields stand in every row's resin and blend cells, seeded with what is
   assert.ok(a2.querySelector(".slate-hopper__pct").hasAttribute("hidden"));
   assert.equal(a2.querySelector(".slate-hopper__resin").textContent, "LD105");
   assert.ok(a2.classList.contains("is-drafting"));
-  // Tab order: A1's resin, then A2's resin and blend, and so on.
+  // Tab order: each row's resin, then its blend.
   const order = view.fields().slice(0, 4).map(field => `${field.key}/${field.kind}`);
-  assert.deepEqual(order, ["A:0/resin", "A:1/resin", "A:1/pct", "A:2/resin"]);
+  assert.deepEqual(order, ["A:0/resin", "A:0/pct", "A:1/resin", "A:1/pct"]);
   assert.equal(view.changes().length, 0);
 });
 
@@ -99,9 +100,12 @@ test("typing moves the draft and tells the section; Enter moves on - resin to bl
   view.focusFirst();
   assert.ok(doc.activeElement === row("A1").querySelector(".slate-hopper__draft-resin"));
   typed(a2pct, "35");
-  assert.deepEqual(changes, [1]);
-  assert.deepEqual(view.changes(), [{ layer: "A", index: 1, pct: 35 }]);
-  assert.equal(row("A1").querySelector(".slate-hopper__draft-h1").textContent, "55%", "H1's preview did not follow");
+  assert.deepEqual(changes, [2]);
+  assert.deepEqual(view.changes(), [{ layer: "A", index: 0, pct: 55 }, { layer: "A", index: 1, pct: 35 }]);
+  assert.equal(row("A1").querySelector(".slate-hopper__draft-pct").value, "55", "the highest hopper did not follow");
+  // From H1's resin, Enter goes on to A2: its blend is mostly what is left.
+  key(row("A1").querySelector(".slate-hopper__draft-resin"), "Enter");
+  assert.ok(doc.activeElement === a2resin);
   // Enter on a resin field with no list open goes to the blend.
   const enter = key(a2resin, "Enter");
   assert.ok(enter._defaultPrevented);
@@ -149,25 +153,72 @@ test("blanking a resin blanks the row's blend with it, so the diff clears the ho
   const a2 = row("A2");
   typed(a2.querySelector(".slate-hopper__draft-resin"), "");
   assert.equal(a2.querySelector(".slate-hopper__draft-pct").value, "");
-  assert.deepEqual(view.changes(), [{ layer: "A", index: 1, resin: "", pct: 0 }]);
-  assert.equal(row("A1").querySelector(".slate-hopper__draft-h1").textContent, "90%");
+  assert.deepEqual(view.changes(), [{ layer: "A", index: 0, pct: 90 }, { layer: "A", index: 1, resin: "", pct: 0 }]);
+  assert.equal(row("A1").querySelector(".slate-hopper__draft-pct").value, "90");
   const b2 = row("B2");
   typed(b2.querySelector(".slate-hopper__draft-pct"), "lots");
   assert.equal(b2.querySelector(".slate-hopper__draft-pct").getAttribute("aria-invalid"), "true");
   assert.equal(b2.querySelector(".slate-hopper__note").textContent, draft.NOT_A_NUMBER);
   assert.ok(!b2.querySelector(".slate-hopper__note").hasAttribute("hidden"));
   assert.deepEqual(view.problems(), [{ key: "B:1", message: draft.NOT_A_NUMBER }]);
-  assert.equal(row("B1").querySelector(".slate-hopper__draft-h1").textContent, "—");
-  // An H1 without a resin previews nothing, whatever the others total.
+  // An H1 without a resin shows no blend, and has it back with one.
   typed(row("C1").querySelector(".slate-hopper__draft-resin"), "");
-  assert.equal(row("C1").querySelector(".slate-hopper__draft-h1").textContent, "—");
+  assert.equal(row("C1").querySelector(".slate-hopper__draft-pct").value, "");
   typed(row("C1").querySelector(".slate-hopper__draft-resin"), "EVA340");
-  assert.equal(row("C1").querySelector(".slate-hopper__draft-h1").textContent, "80%");
+  assert.equal(row("C1").querySelector(".slate-hopper__draft-pct").value, "80");
   typed(b2.querySelector(".slate-hopper__draft-pct"), "95");
   assert.equal(b2.querySelector(".slate-hopper__draft-pct").getAttribute("aria-invalid"), null);
   assert.ok(b2.querySelector(".slate-hopper__note").hasAttribute("hidden"));
-  assert.ok(row("B1").querySelector(".slate-hopper__draft-h1").classList.contains("is-over"));
   assert.equal(view.totals().find(total => total.layer === "B").ok, false);
+});
+
+test("the difference goes to the hopper holding the most, as it is typed: digits passed through and a value typed back leave no trace", () => {
+  const { view, row } = boot();
+  const pct = id => row(id).querySelector(".slate-hopper__draft-pct");
+  assert.deepEqual(blends(row, "A"), ["60", "30", "10", "", "", ""]);
+  // A whole recipe typed over the old one: H4 the main hopper, H6 at 3.
+  typed(pct("A1"), "0"); typed(pct("A2"), "0"); typed(pct("A3"), "0");
+  typed(pct("A4"), "97"); typed(pct("A6"), "3");
+  assert.deepEqual(blends(row, "A").map(Number), [0, 0, 0, 97, 0, 3], "typed values that come to 100 did not stand as typed");
+  pct("A6").dispatchEvent({ type: "blur" });
+  typed(pct("A6"), "0");
+  assert.deepEqual(blends(row, "A").map(Number), [0, 0, 0, 100, 0, 0], "the 3 off H6 did not go to H4");
+  // Three near-equal hoppers: "5" on the way to "50" would make H2 give
+  // and H3 take back. Every keystroke starts from where typing began.
+  typed(pct("A4"), "0"); typed(pct("A2"), "50"); typed(pct("A3"), "49"); typed(pct("A5"), "1");
+  assert.deepEqual(blends(row, "A").map(Number), [0, 50, 49, 0, 1, 0]);
+  const start = blends(row, "A");
+  typed(pct("A5"), "4"); typed(pct("A5"), "40");
+  assert.equal(pct("A2").value, "10");
+  assert.equal(pct("A3").value, "49");
+  typed(pct("A5"), "4"); typed(pct("A5"), ""); typed(pct("A5"), "1");
+  assert.deepEqual(blends(row, "A").map(Number), start.map(Number), "typing it back did not put the layer back");
+});
+
+test("more than the highest hopper can give: nothing else moves, the layer says what it totals, and freeing another hopper puts it right", () => {
+  const { view, row } = boot();
+  const pct = id => row(id).querySelector(".slate-hopper__draft-pct");
+  typed(pct("A4"), "80");
+  assert.deepEqual(blends(row, "A"), ["60", "30", "10", "80", "", ""]);
+  assert.equal(view.totals().find(total => total.layer === "A").message, "This layer totals 180%. Take 80% off another hopper.");
+  typed(pct("A1"), "0"); typed(pct("A2"), "0");
+  assert.equal(view.totals().find(total => total.layer === "A").ok, true);
+  assert.equal(["A1", "A2", "A3", "A4"].reduce((sum, id) => sum + Number(pct(id).value), 0), 100);
+});
+
+test("a publish under a drafted layer: a slot not typed in follows the line and the layer is balanced again, never out of what was typed", () => {
+  const { view, row } = boot();
+  const pct = id => row(id).querySelector(".slate-hopper__draft-pct");
+  typed(pct("A3"), "5");
+  assert.deepEqual(blends(row, "A"), ["65", "30", "5", "", "", ""]);
+  // Another device took 20 off H1 for H5.
+  view.follow("A:0", { resinName: "HX204", pct: 40 });
+  view.follow("A:4", { resinName: "NEW", pct: 20 });
+  assert.deepEqual(blends(row, "A"), ["45", "30", "5", "", "20", ""]);
+  assert.equal(view.totals().find(total => total.layer === "A").ok, true);
+  // An untouched layer only follows: half a publish is not an edit.
+  view.follow("B:1", { resinName: "HD622", pct: 1 });
+  assert.equal(view.changes().filter(change => change.layer === "B").length, 0);
 });
 
 test("a rebase keeps the field's text, marks the row and moves the diff under it; the mark and note go with the form", () => {
@@ -188,7 +239,6 @@ test("a rebase keeps the field's text, marks the row and moves the diff under it
   assert.ok(a2.querySelector(".slate-hopper__note").hasAttribute("hidden"));
   assert.equal(a2.querySelector(".slate-hopper__draft-resin"), null);
   assert.equal(a2.querySelector(".slate-hopper__draft-pct"), null);
-  assert.equal(row("A1").querySelector(".slate-hopper__draft-h1"), null);
   assert.ok(!a2.querySelector(".slate-hopper__resin").hasAttribute("hidden"));
   assert.ok(!a2.querySelector(".slate-hopper__pct").hasAttribute("hidden"));
   assert.ok(!body.el.classList.contains("is-drafting"));
@@ -225,7 +275,7 @@ test("the selection: pick toggles a row, a Shift run fills the layer between the
   assert.equal(view.picked().length, 4);
   assert.equal(view.fill({ resin: "", pct: "5" }), 4);
   assert.equal(row("A5").querySelector(".slate-hopper__draft-pct").value, "5");
-  assert.equal(row("A1").querySelector(".slate-hopper__draft-h1").textContent, "55%");
+  assert.equal(row("A1").querySelector(".slate-hopper__draft-pct").value, "55");
   assert.equal(view.fill({ resin: "", pct: "" }), 0);
   view.clearPicked();
   assert.deepEqual(view.picked(), []);

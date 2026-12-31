@@ -91,11 +91,11 @@ test("one hopper goes immediately; more than one asks first", () => {
   assert.doesNotMatch(body, /confirm\([\s\S]{0,80}selected\.size/);
 });
 
-test("it empties only the selected hoppers and recomputes each affected layer's derived H1", () => {
+test("it empties only the selected hoppers and brings each affected layer back to 100", () => {
   const body = handlerBody("emptySelectedCells");
   assert.match(body, /ref\.hopper\.resinName = "";\s*\n\s*ref\.hopper\.track = false;/);
   assert.match(body, /if \(ref\.hi > 0\)\{\s*\n\s*ref\.hopper\.pct = 0;/);
-  assert.match(body, /touchedLayers\.forEach\(L=>\{\s*\n\s*recomputeAutoH1\(L\);/);
+  assert.match(body, /touchedLayers\.forEach\(\(indexes, L\)=>\{\s*\n\s*rebalanceLayer\(L, indexes\);/);
   // Scanned lots survive: only Reset Recipe, which wipes the whole page,
   // goes that far.
   assert.doesNotMatch(body, /resinLots/);

@@ -518,8 +518,8 @@ test("a percentage committed on a card is one setHopperBlend to the Current reci
   search.dispatchEvent({ type: "input" });
   search.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} });
   assert.deepEqual(calls[1], { command: "setHopperResin", args: { recipe: "current", layer: "A", index: 1, resin: "NEW1" } });
-  // H1 is derived: its field is read-only on the card as in the editor.
-  assert.ok(rows[0].querySelector(".station-editor__pct-input").hasAttribute("readonly"));
+  // H1's percentage is a field like the others, on the card as in the editor.
+  assert.ok(!rows[0].querySelector(".station-editor__pct-input").hasAttribute("readonly"));
   // The total flags a bad blend on the card as in the editor.
   const bad = snapshot();
   bad.layers[0].hoppers[1].pct = 50;

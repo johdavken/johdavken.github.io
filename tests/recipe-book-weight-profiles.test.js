@@ -140,12 +140,12 @@ test("the layer Total readout is hidden on the reworked grid - the total is 100 
 test("every write path that could break the 100% invariant refuses before writing", () => {
   // Typing: the per-cell handler balances the change (balanceHopperBlend,
   // whose last check is validateHopperPercentages) and bails when it cannot.
-  assert.match(app, /const balance = validation\.balanceHopperBlend\(L\.hoppers, hi, candidate\.value,/);
-  assert.match(app, /if \(!balance\.valid\) return;/);
+  assert.match(app, /const balance = validation\.balanceHopperBlend\(from, hi, candidate\.value,/);
+  assert.match(app, /const pcts = balance\.valid \? balance\.pcts : typing\.start;/);
   // Bulk apply: a pre-flight pass across every layer, refused with a message
   // naming the layer, before any hopper is written.
-  assert.match(app, /const result = validation\.validateHopperPercentages\(projected\);\s*\n\s*if \(!result\.valid\)\{/);
-  assert.match(app, /Cannot apply: Layer \$\{L\.name\} hoppers 2–6 would total/);
+  assert.match(app, /const result = validation\.balanceHopperBlends\(L\.hoppers, edits,[\s\S]{0,120}?if \(!result\.valid\)\{/);
+  assert.match(app, /Cannot apply: Layer \$\{L\.name\}\. \$\{result\.message\}/);
   // Payload loads (shared recipes, scans) go through the shared validator.
   const validation = fs.readFileSync("validation.js", "utf8");
   assert.match(validation, /Hopper percentages 2–6 cannot total more than 100%\./);

@@ -245,11 +245,11 @@
     "bad_argument",     // carries `field`
     "unknown_layer",
     "unknown_hopper",   // carries `field`
-    "h1_derived",       // H1's percentage is computed, never set
+    "h1_derived",       // a phone's first-layer share is computed, never set
     "out_of_range",     // a finite value outside its range - a percentage past
                         //   0..100, a negative output, a changeover already past
                         //   or too far away to store; carries `field`
-    "blend_total",      // H2-H6 would exceed 100; carries `total`
+    "blend_total",      // the layer could not total 100; carries `total`
     "no_resin",         // a source needs a resin in the hopper
     "empty_hopper",     // a move needs a resin or a share in the hopper it moves
     "nothing_to_undo",
@@ -269,7 +269,7 @@
     bad_argument: "The request is malformed.",
     unknown_layer: "That layer is not part of the recipe.",
     unknown_hopper: "That hopper is not part of the layer.",
-    h1_derived: "Hopper 1's percentage is calculated from hoppers 2-6.",
+    h1_derived: "That percentage is calculated from the others.",
     out_of_range: "The percentage must be between 0 and 100.",
     blend_total: "Hopper percentages 2-6 cannot total more than 100%.",
     no_resin: "Assign a resin to the hopper before naming its source.",
@@ -582,8 +582,8 @@
    * out what it does not: a resin (read by setHopperResin's normalizer;
    * "" clears it), a blend (setHopperBlend's; 0..100), or both - and an
    * entry naming neither is a contradiction, not a no-op. Whether a
-   * position exists, whether its blend may be set (H1 is derived) and
-   * whether the layer still totals are the executor's. */
+   * position exists and whether the layer still totals are the
+   * executor's. */
   function normalizeAssignmentList(value) {
     if (!Array.isArray(value) || value.length === 0) {
       return { ok: false, code: "bad_argument", message: "List the hoppers and what changes on each." };

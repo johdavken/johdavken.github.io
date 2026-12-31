@@ -1062,8 +1062,8 @@
   }
 
   /* Apply: what the editor holds, written onto every selected hopper as
-   * one command. An empty field is no change; H1's percentage is
-   * derived, so a percentage over a selection that includes an H1 is
+   * one command. An empty field is no change. H1 mostly holds what the
+   * others leave, so a percentage over a selection that includes an H1 is
    * refused here, before anything is asked, with the way out. */
   function applySelection() {
     if (!hopperEditModule || !blendActions || !selectionActive()) return null;
@@ -1074,7 +1074,7 @@
     if (!pct.ok) { say(pct.message); return null; }
     if (resin.resin === null && pct.pct === null) { say("Enter a resin, a percentage, or both; an empty field is no change."); return null; }
     if (pct.pct !== null && keys.some(key => key.endsWith(":0"))) {
-      say("H1's percentage is calculated from the other hoppers: deselect H1, or leave the percentage as no change.");
+      say("H1's percentage is set on its own row: deselect H1, or leave the percentage as no change.");
       return null;
     }
     const recipe = selectionRecipe();

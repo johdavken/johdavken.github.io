@@ -56,6 +56,7 @@
   // The application's own percentage rule, for the bulk edit's totals.
   const validation = root.PolynValidation || null;
   const validate = validation && typeof validation.validateHopperPercentages === "function" ? validation.validateHopperPercentages : null;
+  const balance = validation && typeof validation.balanceHopperBlends === "function" ? validation.balanceHopperBlends : null;
   // The shared resin catalog, for the recipe's resin search. Optional: with
   // none, the search offers only what is typed.
   const catalog = root.PolynResinCatalog || null;
@@ -614,7 +615,7 @@
     const definitions = sectionDefinitions;
     sectionDefinitions.push(
       ...(homeModule ? [{ id: HOME, label: homeModule.TITLE, group: "sections", phone: true, icon: "home", create: (d, c) => homeModule.create(d, Object.assign({}, c, { home: homeHooks })) }] : []),
-      { id: "recipe", label: "Recipe", group: "sections", icon: "recipe", create: (d, c) => recipeModule.create(d, Object.assign({}, c, { validate })) },
+      { id: "recipe", label: "Recipe", group: "sections", icon: "recipe", create: (d, c) => recipeModule.create(d, Object.assign({}, c, { validate, balance })) },
       { id: BOOK, label: "Recipe Book", group: "sections", icon: "book", create: (d, c) => bookModule.create(d, c) },
       { id: WEIGHTS, label: weightsModule.TITLE, group: "sections", icon: "weights", create: (d, c) => weightsModule.create(d, c) },
       // The timeline keeps the clock every readout follows; it is handed

@@ -1750,6 +1750,19 @@
       layer.hoppers[0].pct = h1;
     }
 
+    // Hoppers whose blends were just written together (a clear, a paste, a
+    // bulk edit): the hopper holding the most of the rest takes up the
+    // difference (validation.balanceHopperBlends). Where no one hopper can,
+    // H1 stays the remainder, as it was.
+    function rebalanceLayer(layer, indexes){
+      if (!indexes.length) return;
+      const edits = {};
+      indexes.forEach(i=>{ edits[i] = clampNum(layer.hoppers[i].pct); });
+      const balance = validation.balanceHopperBlends(layer.hoppers, edits);
+      if (balance.valid) balance.changed.forEach(i=>{ layer.hoppers[i].pct = balance.pcts[i]; });
+      recomputeAutoH1(layer);
+    }
+
     // The layer-row analogue of recomputeAutoH1: the first layer's own
     // percentage is not entered, it is derived as 100 - the other layers'
     // percentages (clamped 0-100), so the layer total is always 100. Pure,
@@ -5673,6 +5686,18 @@
         return rowHeader;
       }
 
+      // One edit can move another hopper's blend: every field of the layer
+      // but the one being typed in shows what the layer now holds.
+      function repaintLayerBlends(L, typingIn = -1){
+        L.hoppers.forEach((hopper, i)=>{
+          const ref = cellRefs.get(`${L.name}:${i}`);
+          if (!ref) return;
+          const pct = clampNum(hopper.pct);
+          if (i !== typingIn) ref.pctInput.value = pct === 0 && !normName(hopper.resinName) ? "" : String(pct);
+          ref.refreshCellState();
+        });
+      }
+
       function buildCell(L, li, hi){
           const hopper = L.hoppers[hi];
           const key = `${L.name}:${hi}`;
@@ -5857,11 +5882,6 @@
           pctUnit.textContent = "%";
           pctWrap.append(pctInput, pctUnit);
 
-          if (hi === 0){
-            pctInput.readOnly = true;
-            pctInput.title = "Auto (100% minus other hoppers)";
-          }
-
           const trackControl = document.createElement("div");
           trackControl.className = "splitTrackControl";
           const trackButton = document.createElement("button");
@@ -5992,8 +6012,12 @@
           resinInput.addEventListener("change",finishRecipeEditInput);
           resinInput.addEventListener("blur",finishRecipeEditInput);
 
+          // Typing "25" passes through "2". Every keystroke balances from
+          // the blends as they stood when the typing began, so what the
+          // field passes through never moves a share between the others.
+          let typing = null;
+          const pctsNow = ()=>L.hoppers.map(h=>clampNum(h.pct));
           pctInput.addEventListener("input",(e)=>{
-            if (hi === 0) return;
             const candidate = validation.validatePercentage(
               e.target.value,
               `${hopperBadgeLabel(L.name, hi)} percentage`
@@ -6005,38 +6029,34 @@
               return;
             }
 
-            // The line panel's balancing: the difference comes out of H1
-            // when it holds a resin, else out of the first hopper in use
-            // (validation.balanceHopperBlend).
-            const balance = validation.balanceHopperBlend(L.hoppers, hi, candidate.value, {
+            // The difference comes out of (or goes to) the hopper holding
+            // the most (validation.balanceHopperBlend).
+            if (!typing || String(typing.last) !== String(pctsNow())) typing = { start: pctsNow() };
+            const from = L.hoppers.map((h, i)=>({ resinName: h.resinName, pct: typing.start[i] }));
+            const balance = validation.balanceHopperBlend(from, hi, candidate.value, {
               label: i => hopperBadgeLabel(L.name, i)
             });
+            // Refused, the layer goes back to where typing began: "8" on the
+            // way to a refused "80" is not a blend anyone asked for.
+            const pcts = balance.valid ? balance.pcts : typing.start;
+            const moves = String(pcts) !== String(pctsNow());
+            typing.last = pctsNow();
             e.target.setCustomValidity(balance.valid ? "" : balance.message);
             e.target.setAttribute("aria-invalid", String(!balance.valid));
             e.target.title = balance.valid ? "" : balance.message;
-            if (!balance.valid) return;
+            if (!balance.valid && !moves) return;
 
             beginRecipeEditInput();
-            balance.changed.forEach(i=>{ L.hoppers[i].pct = balance.pcts[i]; });
-            hopper.pct = candidate.value;
+            pcts.forEach((pct, i)=>{ L.hoppers[i].pct = pct; });
             recomputeAutoH1(L);
-            refreshCellState();
-            balance.changed.forEach(i=>{
-              if (i === hi) return;
-              const ref = cellRefs.get(`${L.name}:${i}`);
-              if (!ref) return;
-              ref.pctInput.value = String(clampNum(L.hoppers[i].pct));
-              ref.refreshCellState();
-            });
-            cellRefs.get(`${L.name}:0`)?.refreshCellState();
-            const h1Input = table.querySelector(`#p_${L.name}_0`);
-            if (h1Input) h1Input.value = String(clampNum(L.hoppers[0].pct));
+            typing.last = pctsNow();
+            repaintLayerBlends(L, hi);
             updateHopperTotals();
             validateAndCompute({ sync: true });
             saveSession();
           });
-          pctInput.addEventListener("change",finishRecipeEditInput);
-          pctInput.addEventListener("blur",finishRecipeEditInput);
+          pctInput.addEventListener("change",()=>{ typing = null; finishRecipeEditInput(); });
+          pctInput.addEventListener("blur",()=>{ typing = null; finishRecipeEditInput(); });
 
           function toggleTracking(){
             hopper.track = !hopper.track;
@@ -6071,13 +6091,8 @@
             hopper.track = false;
             resinInput.value = "";
             if (hi > 0){
-              pctInput.value = "";
-              recomputeAutoH1(L);
-              const h1Ref = cellRefs.get(`${L.name}:0`);
-              if (h1Ref){
-                h1Ref.pctInput.value = String(clampNum(L.hoppers[0].pct));
-                h1Ref.refreshCellState();
-              }
+              rebalanceLayer(L, [hi]);
+              repaintLayerBlends(L);
             }else{
               pctInput.value = String(clampNum(hopper.pct));
             }
@@ -6477,7 +6492,7 @@
         // from a full selection, and there is no undo.
         if (emptyable > 1 && !confirm(`Empty ${emptyable} hoppers? Their resin, percentage, and Track setting are cleared.`)) return;
         const historyBefore=snapshotRecipeEdit();
-        const touchedLayers = new Set();
+        const touchedLayers = new Map();   // layer -> the hoppers whose blend was written
         selected.forEach(key=>{
           const ref = cellRefs.get(key);
           if (!ref) return;
@@ -6488,14 +6503,14 @@
             ref.hopper.pct = 0;
             ref.pctInput.value = "";
           }
-          touchedLayers.add(ref.layer);
+          if (!touchedLayers.has(ref.layer)) touchedLayers.set(ref.layer, []);
+          if (ref.hi > 0) touchedLayers.get(ref.layer).push(ref.hi);
         });
-        // H1 is derived from H2-H6, so every layer that just lost a hopper
-        // percentage needs recomputing and its read-only H1 field repainted.
-        touchedLayers.forEach(L=>{
-          recomputeAutoH1(L);
-          const h1Ref = cellRefs.get(`${L.name}:0`);
-          if (h1Ref) h1Ref.pctInput.value = String(clampNum(L.hoppers[0].pct));
+        // Every layer that just lost a blend is brought back to 100 by the
+        // hopper holding the most of what is left.
+        touchedLayers.forEach((indexes, L)=>{
+          rebalanceLayer(L, indexes);
+          repaintLayerBlends(L);
         });
         cellRefs.forEach(ref=>ref.refreshCellState());
         updateHopperTotals();
@@ -6539,7 +6554,7 @@
         updateSelectionUI(`Copied ${recipeCellClipboard.length} hopper${recipeCellClipboard.length === 1 ? "" : "s"}.`, "ok");
       }
       // Positional paste, clamped to the shorter of buffer / selection. Writes
-      // resin + blend %, recomputes each touched layer's automatic H1, and
+      // resin + blend %, brings each touched layer back to 100, and
       // records one undo step - the same shape as emptySelectedCells and the
       // per-layer copyLayer() it mirrors. No confirm: it is one Undo away,
       // exactly like Empty cells.
@@ -6549,7 +6564,7 @@
         if (!keys.length) return;
         const count = Math.min(keys.length, recipeCellClipboard.length);
         const historyBefore = snapshotRecipeEdit();
-        const touchedLayers = new Set();
+        const touchedLayers = new Map();   // layer -> the hoppers whose blend was written
         for (let i = 0; i < count; i++){
           const ref = cellRefs.get(keys[i]);
           if (!ref) continue;
@@ -6560,12 +6575,12 @@
             ref.hopper.pct = src.pct;
             ref.pctInput.value = src.pct ? String(src.pct) : "";
           }
-          touchedLayers.add(ref.layer);
+          if (!touchedLayers.has(ref.layer)) touchedLayers.set(ref.layer, []);
+          if (ref.hi > 0) touchedLayers.get(ref.layer).push(ref.hi);
         }
-        touchedLayers.forEach(L=>{
-          recomputeAutoH1(L);
-          const h1Ref = cellRefs.get(`${L.name}:0`);
-          if (h1Ref) h1Ref.pctInput.value = String(clampNum(L.hoppers[0].pct));
+        touchedLayers.forEach((indexes, L)=>{
+          rebalanceLayer(L, indexes);
+          repaintLayerBlends(L);
         });
         cellRefs.forEach(ref=>ref.refreshCellState());
         updateHopperTotals();
@@ -6609,6 +6624,7 @@
         const applyPct = bulkPctInput.value.trim() !== "";
         const resinName = normName(bulkNameInput.value);
         let percentage = null;
+        const balanced = [];   // per picked layer: the blends it ends up with
 
         if (applyPct){
           const result = validation.validatePercentage(bulkPctInput.value, "Bulk percentage");
@@ -6621,15 +6637,20 @@
 
         if (applyPct){
           for (const L of recipeLayers()){
-            const projected = L.hoppers.slice(1).map((hopper,index)=>{
-              const key = `${L.name}:${index + 1}`;
-              return selected.has(key) ? percentage : hopper.pct;
+            // Hopper 1 takes a percentage when it is picked alone in its
+            // layer. Picked with others, it is what they leave.
+            const picked = L.hoppers.map((_, hi)=>hi).filter(hi=>selected.has(`${L.name}:${hi}`));
+            const indexes = picked.length === 1 ? picked : picked.filter(hi=>hi > 0);
+            if (!indexes.length) continue;
+            const edits = Object.fromEntries(indexes.map(hi=>[hi, percentage]));
+            const result = validation.balanceHopperBlends(L.hoppers, edits, {
+              label: i => hopperBadgeLabel(L.name, i)
             });
-            const result = validation.validateHopperPercentages(projected);
             if (!result.valid){
-              updateSelectionUI(`Cannot apply: Layer ${L.name} hoppers 2–6 would total ${fmtNum(result.total,2)}%.`, "warn");
+              updateSelectionUI(`Cannot apply: Layer ${L.name}. ${result.message}`, "warn");
               return;
             }
+            balanced.push({ layer: L, pcts: result.pcts, count: indexes.length });
           }
         }
 
@@ -6642,21 +6663,15 @@
             ref.hopper.resinName = resinName;
             ref.resinInput.value = resinName;
           }
-          if (applyPct && ref.hi > 0){
-            ref.hopper.pct = percentage;
-            ref.pctInput.value = String(percentage);
-            percentageCount++;
-          }
           ref.refreshCellState();
         });
 
-        if (applyPct){
-          recipeLayers().forEach(L=>{
-            recomputeAutoH1(L);
-            const h1Input = table.querySelector(`#p_${L.name}_0`);
-            if (h1Input) h1Input.value = String(clampNum(L.hoppers[0].pct));
-          });
-        }
+        balanced.forEach(({ layer, pcts, count })=>{
+          pcts.forEach((pct, i)=>{ layer.hoppers[i].pct = pct; });
+          recomputeAutoH1(layer);
+          repaintLayerBlends(layer);
+          percentageCount += count;
+        });
 
         cellRefs.forEach(ref=>ref.refreshCellState());
 
@@ -9884,7 +9899,7 @@
    * shape (recipe named, index 0..5, percentage 0..100, resin trimmed and
    * bounded, source through hookup-sources' own rule) before calling
    * execute(). What is checked HERE is what only live state can answer:
-   * the layer exists, the hopper exists on that layer, H1 is derived, the
+   * the layer exists, the hopper exists on that layer, the
    * blend would still total, the hopper has a resin to label, the hopper
    * has something to move. All of it before any assignment, so a failure
    * leaves state byte-identical, with no history entry and no save.
@@ -10010,13 +10025,11 @@
         return done(true, persisted);
       },
 
-      /* The grid's percentage field: H1 is read-only and derived; the
-       * candidate is balanced with the same validation.balanceHopperBlend
-       * the field uses - the difference comes out of H1 when it holds a
-       * resin, else out of the first hopper in use - then the blends are
-       * set and recomputeAutoH1 keeps H1 the remainder. */
+      /* The grid's percentage field, H1's included: balanced with the same
+       * validation.balanceHopperBlend the field uses - the difference comes
+       * out of (or goes to) the hopper holding the most - then the blends
+       * are set and recomputeAutoH1 keeps the layer at 100. */
       setHopperBlend(args){
-        if (args.index === 0) return contract.failure("h1_derived");
         const at = locate(args.recipe, args.layer, args.index);
         if (at.failure) return at.failure;
         if (clampNum(at.hopper.pct) === args.pct){ at.release(); return unchanged(); }
@@ -10057,7 +10070,8 @@
       },
 
       /* The cell's × button, exactly: resin cleared; percentage zeroed and
-       * H1 re-derived unless this IS H1 (whose percentage stays derived);
+       * given to the hopper holding the most, unless this IS H1 (which
+       * keeps its share, waiting for the next hopper that needs it);
        * tracking switched off - the grid unlinks a cleared hopper so it
        * does not sit on the Timeline showing missing data; synced at once
        * as "recipe-clear"; history recorded after the save, as there. */
@@ -10071,7 +10085,7 @@
         hopper.resinName = "";
         if (args.index > 0){
           hopper.pct = 0;
-          recomputeAutoH1(at.layer);
+          rebalanceLayer(at.layer, [args.index]);
         }
         hopper.track = false;
         const persisted = commit({ sync: true, immediate: true, kind: "recipe-clear" });
@@ -10537,20 +10551,17 @@
        * and/or blend, then ONE tail - one save, one sync notification, one
        * history entry - as setHopperResins is for the resin alone. Every
        * position is resolved and every blend checked before anything is
-       * written, so a refusal leaves the recipe exactly as it was: H1's
-       * blend is derived (refused as setHopperBlend refuses it), and each
-       * layer's other hoppers must still total with every listed blend in
-       * place - checked with the same validateHopperPercentages the field
-       * uses, over the layer's candidate shares. A list that changes
-       * nothing is a no-op. H1 is recomputed on every layer whose blend
-       * moved. */
+       * written, so a refusal leaves the recipe exactly as it was. Every
+       * listed blend stands; what they leave over or take goes to the
+       * unlisted hopper holding the most (validation.balanceHopperBlends),
+       * and a layer that would not total 100 is refused. A list that
+       * changes nothing is a no-op. */
       setHopperAssignments(args){
         const writes = [];
-        const candidates = new Map();   // layer object -> [pct per hopper 1..n]
+        const edits = new Map();   // layer object -> { index: pct }, the listed blends
         let release = null;
         for (const entry of args.hoppers){
           const hasPct = Object.prototype.hasOwnProperty.call(entry, "pct");
-          if (hasPct && entry.index === 0){ if (release) release(); return contract.failure("h1_derived"); }
           const at = locate(args.recipe, entry.layer, entry.index);
           if (at.failure){ if (release) release(); return at.failure; }
           release = release || at.release;
@@ -10560,27 +10571,34 @@
             if (normName(at.hopper.resinName) !== resin) write.resin = resin;
           }
           if (hasPct){
-            if (!candidates.has(at.layer)) candidates.set(at.layer, at.layer.hoppers.slice(1).map(item=>clampNum(item.pct)));
-            candidates.get(at.layer)[entry.index - 1] = entry.pct;
+            if (!edits.has(at.layer)) edits.set(at.layer, {});
+            edits.get(at.layer)[entry.index] = entry.pct;
             if (clampNum(at.hopper.pct) !== entry.pct) write.pct = entry.pct;
           }
           if (write.resin !== undefined || write.pct !== undefined) writes.push(write);
         }
-        for (const [, others] of candidates){
-          const total = validation.validateHopperPercentages(others);
-          if (!total.valid){
+        const balances = new Map();   // layer object -> the blends it ends up with
+        for (const [layer, listed] of edits){
+          if (!writes.some(write=>write.layer === layer && write.pct !== undefined)) continue;
+          // Balanced over the resins as the list leaves them.
+          const after = layer.hoppers.map(hopper=>{
+            const write = writes.find(item=>item.hopper === hopper);
+            return { pct: hopper.pct, resinName: write?.resin ?? hopper.resinName };
+          });
+          const balance = validation.balanceHopperBlends(after, listed);
+          if (!balance.valid){
             if (release) release();
-            return contract.failure("blend_total", { total: total.total, message: total.message });
+            return contract.failure("blend_total", { total: balance.total, message: balance.message });
           }
+          balances.set(layer, balance.pcts);
         }
         if (!writes.length){ if (release) release(); return unchanged(); }
         const before = snapshotRecipeEdit(args.recipe);
-        const touched = new Set();
-        for (const write of writes){
-          if (write.resin !== undefined) write.hopper.resinName = write.resin;
-          if (write.pct !== undefined){ write.hopper.pct = write.pct; touched.add(write.layer); }
+        for (const write of writes) if (write.resin !== undefined) write.hopper.resinName = write.resin;
+        for (const [layer, pcts] of balances){
+          pcts.forEach((pct, i)=>{ layer.hoppers[i].pct = pct; });
+          recomputeAutoH1(layer);
         }
-        for (const layer of touched) recomputeAutoH1(layer);
         const persisted = commit({ sync: true });
         recordRecipeEdit(before, args.recipe);
         return done(true, persisted);

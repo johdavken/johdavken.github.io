@@ -160,25 +160,26 @@ Do not redesign this behavior without explicit instruction.
 
 ---
 
-# Automatic Hopper 1 Behavior
+# Blend Balancing
 
-Hopper 1 percentage is derived from Hoppers 2–6.
+A layer's hopper percentages always total 100. When a hopper's percentage
+changes, the difference is taken up by the hopper holding the most in that
+layer, Hopper 1 included. On a blank panel that is Hopper 1.
 
-Conceptually:
-
-```
-H1 = 100 - sum(H2 through H6)
-```
-
-Use the existing `recomputeAutoH1()` behavior as the source of truth.
+`balanceHopperBlends()` in `validation.js` is the one rule. The recipe grid,
+the Slate form and the command executor all use it. Do not restate it.
 
 Requirements:
 
+- The hopper being edited keeps what was typed.
+- Hopper 1 is typed into like any other hopper.
+- The difference goes to one hopper and is never spread over several. A change
+  that one hopper cannot cover is refused.
+- `recomputeAutoH1()` still runs after every write, on loaded recipes and on
+  rearranged assignments, so the stored H1 is exactly `100 - sum(H2 through H6)`,
+  which the database validation expects.
 - Preserve H1 resin assignment.
-- Validate H2–H6 totals.
-- Recalculate H1 after applying recipes or rearranging assignments.
 - Do not treat H1 as permanently non-draggable.
-- Keep JavaScript and database validation semantics aligned.
 
 ---
 

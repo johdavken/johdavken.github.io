@@ -49,6 +49,7 @@ function block(startAnchor, endAnchor) {
 
 const LIFTED = [
   block("    function recomputeAutoH1(layer){", "\n    }\n"),
+  block("    function rebalanceLayer(layer, indexes){", "\n    }\n"),
   block("    function recomputeAutoFirstLayerPct(layers){", "\n    }\n"),
   block("    function ensureNextRecipeWorking(){", "    function hasPlannedRecipe(){"),
   block("    const RECIPE_HISTORY_LIMIT = 40;", "    /* The plan's own percentage totals"),

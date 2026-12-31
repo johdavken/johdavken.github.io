@@ -177,7 +177,7 @@
     "station/station.js"
   ];
 
-  const VERSION = "0.72.2";
+  const VERSION = "0.72.3";
 
   function requested() {
     try {

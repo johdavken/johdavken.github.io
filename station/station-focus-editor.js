@@ -758,12 +758,11 @@
     item.appendChild(main);
 
     /* The percentage: the leading number, right-aligned so the column
-     * sums into the total below it. A real input; read-only on H1, whose
-     * share the application derives from the others, and wherever the
-     * blend command is not on offer. */
+     * sums into the total below it. A real input, H1's included;
+     * read-only wherever the blend command is not on offer. */
     const pct = element(doc, "div", "station-editor__pct");
     if (entry.assigned) {
-      const editable = able.pct && entry.index > 0;
+      const editable = able.pct;
       const input = element(doc, "input", "station-editor__pct-input", {
         type: "text",
         inputmode: "decimal",
@@ -778,9 +777,7 @@
           // A printable key on a read-only value is an attempt to edit it;
           // say why it does nothing rather than letting it silently not.
           if (event.key && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            deps.note(`${row.id}'s percentage was not changed: ${entry.index === 0
-              ? "hopper 1's share is calculated from hoppers 2-6."
-              : deps.reason("pct")}`);
+            deps.note(`${row.id}'s percentage was not changed: ${deps.reason("pct")}`);
           }
           return;
         }

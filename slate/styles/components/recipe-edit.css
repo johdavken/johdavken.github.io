@@ -29,10 +29,6 @@
   cursor: default;
 }
 
-.slate-root .slate-hopper__pct[data-derived] {
-  color: var(--slate-text-faint);
-}
-
 /* ---- The fields ---- */
 
 .slate-hopper__input,
@@ -605,18 +601,7 @@
   --slate-field-border: var(--slate-stroke) solid var(--slate-danger);
 }
 
-/* H1's blend, as the layer's others leave it while they are typed. */
-.slate-hopper__draft-h1 {
-  color: var(--slate-text-faint);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.slate-hopper__draft-h1.is-over {
-  color: var(--slate-danger);
-}
-
-/* A layer whose hoppers 2-6 would be refused. */
+/* A layer whose blends would be refused. */
 .slate-layer__head.is-over .slate-layer__share {
   color: var(--slate-danger);
 }

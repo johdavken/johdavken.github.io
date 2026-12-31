@@ -444,7 +444,7 @@ function boot(options) {
     draftOnCard(layer, value) {
       const card = api.cards().find(c => c.getAttribute("data-layer") === layer) || api.cards()[0];
       assert.ok(card, `layer ${layer} has a card`);
-      const input = card.querySelectorAll("input").find(i => /blend percentage/.test(i.getAttribute("aria-label") || "") && !i.hasAttribute("readonly"));
+      const input = card.querySelectorAll("input").find(i => /^[A-Z]2 blend percentage/.test(i.getAttribute("aria-label") || ""));
       assert.ok(input, "an editable percentage field on the card");
       input.focus();
       input.value = String(value);
@@ -527,7 +527,7 @@ test("a field being entered on a card commits along the editor's own path before
   assert.equal(s.state().layers[1].hoppers[1].pct, 35, "the application holds the value the field handed over");
   // The rebuilt stage shows it: the layer's full editor opens on 35.
   s.clickTarget("mixer", "B");
-  const row = s.machine.querySelectorAll("[data-role='focus-editor'] input").find(i => /blend percentage/.test(i.getAttribute("aria-label") || "") && !i.hasAttribute("readonly"));
+  const row = s.machine.querySelectorAll("[data-role='focus-editor'] input").find(i => /^[A-Z]2 blend percentage/.test(i.getAttribute("aria-label") || ""));
   assert.ok(row, "the focused editor has the editable percentage field");
   assert.equal(row.value, "35");
 });
@@ -540,7 +540,7 @@ test("a draft the application refuses on the way out is not applied and strands 
   assert.equal(s.state().layers[1].hoppers[1].pct, 40, "and refused: the application's value stands");
   assertModeCleared(s);
   s.clickTarget("mixer", "B");
-  const row = s.machine.querySelectorAll("[data-role='focus-editor'] input").find(i => /blend percentage/.test(i.getAttribute("aria-label") || "") && !i.hasAttribute("readonly"));
+  const row = s.machine.querySelectorAll("[data-role='focus-editor'] input").find(i => /^[A-Z]2 blend percentage/.test(i.getAttribute("aria-label") || ""));
   assert.equal(row.value, "40");
 });
 

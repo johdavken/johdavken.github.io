@@ -1,7 +1,7 @@
 {
   "validation.js": {
-    "v": "0.20.0",
-    "hash": "8cfe947dda33c27e"
+    "v": "0.21.0",
+    "hash": "68bc0197232ec963"
   },
   "scheduling.js": {
     "v": "0.18.4",
@@ -84,8 +84,8 @@
     "hash": "dabd9aeada8d333a"
   },
   "station-host.js": {
-    "v": "0.4.75",
-    "hash": "5d98cc595f5e23fc"
+    "v": "0.4.76",
+    "hash": "8077738b308c954e"
   },
   "slate-theme.js": {
     "v": "0.5.1",
@@ -96,8 +96,8 @@
     "hash": "321e27ea24add8dc"
   },
   "slate-host.js": {
-    "v": "0.55.21",
-    "hash": "f45d2cf7220a6a32"
+    "v": "0.55.22",
+    "hash": "417aad3e3d25cd0b"
   },
   "workspace-configuration-payloads.js": {
     "v": "0.20.1",
@@ -112,8 +112,8 @@
     "hash": "f7e942645b9e622d"
   },
   "station-command-contract.js": {
-    "v": "0.12.0",
-    "hash": "65d8b38bcab81325"
+    "v": "0.12.1",
+    "hash": "3d29a634425ba745"
   },
   "station-command-bridge.js": {
     "v": "0.1.0",
@@ -224,8 +224,8 @@
     "hash": "b8efd231de7bb46f"
   },
   "app.js": {
-    "v": "0.33.14",
-    "hash": "eaf892bb6de61ee1"
+    "v": "0.33.15",
+    "hash": "bf18d94576ffb8b7"
   },
   "resin-admin-ui.js": {
     "v": "0.20.4",

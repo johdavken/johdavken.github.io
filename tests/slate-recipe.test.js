@@ -16,6 +16,7 @@ const recipe = require("../slate/slate-recipe.js");
 const source = require("../slate/slate-source.js");
 const contract = require("../station-command-contract.js");
 const demo = require("../slate/slate-demo.js");
+const validation = require("../validation.js");
 
 const ALL = [...contract.COMMANDS];
 const CATALOG = [{ resin_code: "HX204", density_g_cm3: 0.951 }, { resin_code: "LL318" }, { resin_code: "LD105" }];
@@ -58,6 +59,8 @@ function boot(options) {
     readOnly: () => readOnly,
     trackingMode: () => trackingMode,
     resins: () => CATALOG,
+    validate: validation.validateHopperPercentages,
+    balance: validation.balanceHopperBlends,
     timers,
     print: printer,
     recipes: settings.recipes === undefined ? null : settings.recipes,
@@ -118,7 +121,6 @@ test("a structural update lists every layer in recipe order with its role, share
   assert.equal(a1.querySelector(".slate-hopper__resin").textContent, "HX204");
   assert.equal(a1.querySelector(".slate-hopper__resin").tagName, "BUTTON");
   assert.equal(a1.querySelector(".slate-hopper__pct").textContent, "60%");
-  assert.ok(a1.querySelector(".slate-hopper__pct").hasAttribute("data-derived"), "H1's blend is not marked derived");
   assert.equal(a1.querySelector(".slate-hopper__weight").textContent, "400 lb");
   assert.equal(a1.querySelector("[data-slate-control='tracking']").getAttribute("aria-pressed"), "true");
   assert.ok(a1.classList.contains("is-tracked"));
@@ -508,7 +510,7 @@ test("the mode moving under a plan: Assisted to Automatic hides Track and tracks
  *   Editing: blend and share
  * -------------------------------------------------------------------- */
 
-test("the blend cell opens an inline field; Enter commits one setHopperBlend as typed and closes; unchanged or empty closes silently; H1 never opens", () => {
+test("the blend cell opens an inline field; Enter commits one setHopperBlend as typed and closes; unchanged or empty closes silently; H1 opens like the others", () => {
   const { view, commands, committed, said } = boot();
   view.update(resolvedFrom(), { kind: "structural" });
   const a2 = row(view, "A2");
@@ -546,9 +548,10 @@ test("the blend cell opens an inline field; Enter commits one setHopperBlend as 
   assert.equal(view.editing(), null);
 
   click(row(view, "A1").querySelector(".slate-hopper__pct"));
-  assert.equal(view.editing(), null);
-  assert.match(said[said.length - 1], /calculated from hoppers 2/);
-  assert.equal(row(view, "A1").querySelector(".slate-hopper__pct").getAttribute("data-able"), "false");
+  assert.deepEqual(view.editing(), { slot: "pct", recipe: "current", layer: "A", index: 0 });
+  row(view, "A1").querySelector(".slate-hopper__input").value = "50";
+  key(row(view, "A1").querySelector(".slate-hopper__input"), "Enter");
+  assert.deepEqual(commands.calls[1], { command: "setHopperBlend", args: { recipe: "current", layer: "A", index: 0, pct: "50" } });
 });
 
 test("a refusal keeps the field open with the application's words; a later accepted value closes it", () => {
@@ -1371,11 +1374,11 @@ test("the shown tab stands as a form: the fill bar under the layers with the foo
   assert.equal(head(view, "A").querySelector(".slate-layer__share").getAttribute("data-able"), "true");
   assert.equal(field(view, "A2", "resin").value, "LD105");
   assert.equal(field(view, "A2", "pct").value, "30");
-  assert.equal(field(view, "A1", "h1").textContent, "60%");
+  assert.equal(field(view, "A1", "pct").value, "60");
   // A change waiting is what withholds the rest; H1 follows it.
   typedInto(field(view, "A3", "pct"), "35");
   assert.equal(bulkFoot(view).querySelector("[data-slate-bulk-do='apply']").getAttribute("data-able"), "true");
-  assert.equal(field(view, "A1", "h1").textContent, "35%", "H1 did not follow the draft");
+  assert.equal(field(view, "A1", "pct").value, "35", "H1 did not follow the draft");
   // Withheld, each with the reason.
   const a2 = row(view, "A2");
   assert.ok(a2.querySelector(".slate-hopper__resin").hasAttribute("hidden"));
@@ -1416,21 +1419,24 @@ test("Apply sends exactly one setHopperAssignments naming only what changed, for
   typedInto(field(view, "C3", "pct"), "5");
   typedInto(field(view, "C1", "resin"), "eva340");     // the same code, as the application compares it
   const foot = bulkFoot(view);
-  assert.equal(foot.querySelector(".slate-recipe__bulk-summary").textContent, "4 hoppers change on Apply");
-  assert.equal(view.bulk().changes, 4);
-  assert.equal(field(view, "A1", "h1").textContent, "55%");
+  assert.equal(foot.querySelector(".slate-recipe__bulk-summary").textContent, "7 hoppers change on Apply", "the hopper that balances each layer is a change like the others");
+  assert.equal(view.bulk().changes, 7);
+  assert.equal(field(view, "A1", "pct").value, "55");
   assert.equal(field(view, "B2", "pct").value, "", "blanking the resin left the blend");
   const apply = foot.querySelector("[data-slate-bulk-do='apply']");
   assert.equal(apply.getAttribute("data-able"), "true");
   click(apply);
   assert.deepEqual(commands.calls, [{ command: "setHopperAssignments", args: { recipe: "current", hoppers: [
+    { layer: "A", index: 0, pct: 55 },
     { layer: "A", index: 1, resin: "LL318" },
     { layer: "A", index: 2, pct: 15 },
+    { layer: "B", index: 0, pct: 90 },
     { layer: "B", index: 1, resin: "", pct: 0 },
+    { layer: "C", index: 0, pct: 75 },
     { layer: "C", index: 2, resin: "brand-new", pct: 5 }
   ] } }]);
   assert.equal(committed.length, 1);
-  assert.equal(said[said.length - 1], "4 hoppers changed.");
+  assert.equal(said[said.length - 1], "7 hoppers changed.");
   assert.deepEqual(view.bulk(), { recipe: "current", changes: 0, armed: false, picked: [], auto: true }, "the form did not come back fresh");
   assert.equal(bulkButton(view).getAttribute("aria-pressed"), "true", "the standing form lost its press");
   assert.ok(!foot.hasAttribute("hidden"));
@@ -1478,7 +1484,7 @@ test("Cancel arms while there are changes and disarms after a moment; a second p
   const cancel = bulkFoot(view).querySelector("[data-slate-bulk-do='cancel']");
   click(cancel);
   assert.ok(view.bulk().armed);
-  assert.equal(cancel.textContent, "Discard 2 changes");
+  assert.equal(cancel.textContent, "Discard 3 changes");
   timers.advance(recipe.RESET_ARM_MS);
   assert.ok(!view.bulk().armed);
   assert.equal(cancel.textContent, "Cancel");
@@ -1488,7 +1494,7 @@ test("Cancel arms while there are changes and disarms after a moment; a second p
   assert.ok(view.bulk().armed);
   click(bulkButton(view));
   assert.deepEqual(view.bulk(), { recipe: "current", changes: 0, armed: false, picked: [], auto: true }, "the form did not come back fresh");
-  assert.equal(said[said.length - 1], "The bulk edit was closed; 2 changes were not applied.");
+  assert.equal(said[said.length - 1], "The bulk edit was closed; 3 changes were not applied.");
   assert.equal(commands.calls.length, 0);
   assert.equal(timers.pending(), 0);
   // With a list open, Escape closes the list and nothing arms.
@@ -1504,24 +1510,24 @@ test("Cancel arms while there are changes and disarms after a moment; a second p
   assert.equal(said[said.length - 1], "The bulk edit was closed; 1 change was not applied.");
 });
 
-test("a layer whose hoppers 2-6 would exceed 100 is said on its head and withholds Apply until it is put right", () => {
+test("a layer that would not come to 100 is said on its head and withholds Apply until it is put right", () => {
   const { view, commands } = boot();
   view.update(resolvedFrom(), { kind: "structural" });
   typedInto(field(view, "B3", "pct"), "90");
   const note = head(view, "B").querySelector(".slate-layer__note");
-  assert.equal(note.textContent, "Hopper percentages 2–6 cannot total more than 100%.");
+  assert.equal(note.textContent, "This layer totals 180%. Take 80% off another hopper.");
   assert.ok(!note.hasAttribute("hidden"));
   assert.ok(head(view, "B").classList.contains("is-over"));
-  assert.equal(field(view, "B1", "h1").textContent, "—");
+  assert.equal(field(view, "B1", "pct").value, "70", "a refused blend moved another hopper");
   const apply = bulkFoot(view).querySelector("[data-slate-bulk-do='apply']");
   assert.equal(apply.getAttribute("data-able"), "false");
-  assert.match(apply.getAttribute("title"), /cannot total more than 100/);
+  assert.match(apply.getAttribute("title"), /totals 180%/);
   click(apply);
   assert.equal(commands.calls.length, 0);
   typedInto(field(view, "B3", "pct"), "70");
   assert.ok(note.hasAttribute("hidden"));
   assert.ok(!head(view, "B").classList.contains("is-over"));
-  assert.equal(field(view, "B1", "h1").textContent, "10%");
+  assert.equal(field(view, "B1", "pct").value, "10");
   assert.equal(apply.getAttribute("data-able"), "true");
 });
 
@@ -1540,7 +1546,7 @@ test("a values publish under the form: our own echo is silent; another device's 
   assert.ok(row(view, "A2").classList.contains("is-changed-underneath"));
   assert.match(row(view, "A2").querySelector(".slate-hopper__note").textContent, /^A2 changed in the application/);
   assert.equal(field(view, "A2", "resin").value, "LL318");
-  assert.equal(view.bulk().changes, 1);
+  assert.equal(view.bulk().changes, 2);
   assert.ok(!row(view, "A2").classList.contains("is-updated"), "a drafted row flashed");
   assert.equal(row(view, "A2").querySelector(".slate-hopper__resin").textContent, "LD105", "a hidden cell was rewritten under the form");
   // Structural: gone, and said.
@@ -1612,7 +1618,7 @@ test("a tab switch is refused while the form holds changes and closes it otherwi
   typedInto(row(view, "A2", "next").querySelector(".slate-hopper__draft-pct"), "35");
   view.onHide();
   assert.equal(view.bulk(), null);
-  assert.equal(said[said.length - 1], "The bulk edit was closed; 1 change was not applied.");
+  assert.equal(said[said.length - 1], "The bulk edit was closed; 2 changes were not applied.");
   // Without a plan there is nothing to edit on Next.
   view.update(resolvedFrom(), { kind: "structural" });
   view.setRecipe("next");
@@ -1666,7 +1672,7 @@ test("under the form a hopper id picks its row, Shift picks a run within the lay
   assert.deepEqual(view.bulk().picked, ["A:1"]);
 });
 
-test("Fill writes one resin and/or one blend into every picked row's fields - blank means no change there, H1 takes the resin only - and it is still the draft: one Apply, one command", () => {
+test("Fill writes one resin and/or one blend into every picked row's fields - blank means no change there, H1 picked with others takes the resin only - and it is still the draft: one Apply, one command", () => {
   const { view, commands, said } = boot();
   view.update(resolvedFrom(), { kind: "structural" });
   const strip = bulkFoot(view).querySelector(".slate-recipe__fill");
@@ -1699,18 +1705,23 @@ test("Fill writes one resin and/or one blend into every picked row's fields - bl
   assert.equal(field(view, "A3", "pct").value, "20");
   assert.equal(field(view, "A4", "pct").value, "20");
   assert.equal(field(view, "A5", "pct").value, "20");
-  assert.equal(field(view, "A1", "h1").textContent, "10%", "H1's preview did not follow the fill");
-  // Only H1 picked for a blend: nothing to fill, said.
+  assert.equal(field(view, "A1", "pct").value, "10", "the highest hopper did not follow the fill");
+  // H1 picked alone takes the blend; filled again there is nothing to do, said.
   click(strip.querySelector("[data-slate-fill='clear']"));
   click(row(view, "B1").querySelector(".slate-hopper__id"));
   click(strip.querySelector("[data-slate-fill='fill']"));
+  assert.equal(field(view, "B1", "pct").value, "20");
+  click(strip.querySelector("[data-slate-fill='fill']"));
   assert.equal(said[said.length - 1], recipe.FILL_NONE);
+  typedInto(strip.querySelector(".slate-recipe__fill-pct"), "70");
+  click(strip.querySelector("[data-slate-fill='fill']"));
+  assert.equal(view.bulk().changes, 4, "put back, layer B is no change");
   // Apply: one command carrying the filled rows.
   click(bulkFoot(view).querySelector("[data-slate-bulk-do='apply']"));
   assert.equal(commands.calls.length, 1);
   assert.equal(commands.calls[0].command, "setHopperAssignments");
   assert.deepEqual(commands.calls[0].args.hoppers, [
-    { layer: "A", index: 0, resin: "LL318" },
+    { layer: "A", index: 0, resin: "LL318", pct: 10 },
     { layer: "A", index: 2, resin: "LL318", pct: 20 },
     { layer: "A", index: 3, resin: "LL318", pct: 20 },
     { layer: "A", index: 4, resin: "LL318", pct: 20 }

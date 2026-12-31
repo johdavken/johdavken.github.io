@@ -5,25 +5,29 @@
  * setHopperAssignments: `{ recipe, hoppers: [{ layer, index, resin?,
  * pct? }] }`, where each entry names what changes on that hopper and
  * leaves out what does not (station-command-contract.js). This file is
- * the pure part - the base the draft starts from, the diff, the live H1
- * preview, the layer totals, the foot's line - so the form (slate-recipe-
- * form.js) holds only fields and the section only the mode.
+ * the pure part - the base the draft starts from, the diff, the balance
+ * of a layer after an edit, the layer totals, the foot's line - so the
+ * form (slate-recipe-form.js) holds only fields and the section only the
+ * mode.
  *
  * Rules the contract and the executor set, kept here so the form never
  * sends what would be refused:
- *   - H1's blend is derived (100 - the layer's others); an entry naming a
- *     blend at index 0 is refused as `h1_derived`, so a draft never
- *     carries one. The preview is computed here instead.
+ *   - A layer totals 100. An edit is balanced at once by the hopper
+ *     holding the most (the application's own balanceHopperBlends, handed
+ *     in by the boot), H1 as any other; values typed over a whole layer
+ *     that come to 100 by themselves stand exactly as typed.
  *   - Resins compare as the application compares them (sameResin from
  *     slate-source.js: trimmed, collapsed, case-insensitive); the code
  *     itself goes as typed.
  *   - A blank blend is 0. Blanking a resin is a clear: the row's blend
  *     goes with it (the form blanks the field, the diff carries pct 0).
- *   - Each layer's hoppers 2-6 must still total (the application's own
- *     validateHopperPercentages, handed in by the boot).
+ *   - A layer whose blends were edited must still total 100 before Apply
+ *     (and pass the application's validateHopperPercentages, handed in by
+ *     the boot).
  *   - A fill writes one resin and/or one blend into several rows of the
  *     draft at once (the form's selection); a blank fill value leaves
- *     that field alone on every row, and H1 takes the resin only.
+ *     that field alone on every row. H1 takes a blend when it is picked
+ *     alone in its layer; picked with others it is what they leave.
  *
  * No DOM, no timers, no bridge.
  */
@@ -54,6 +58,11 @@
     if (raw === "") return 0;
     const number = Number(raw);
     return Number.isFinite(number) ? number : NaN;
+  }
+
+  /** A blend as its field's text: none is a blank. */
+  function textOf(pct) {
+    return pct > 0 ? String(pct) : "";
   }
 
   /** What is wrong with one blend field's text, or null. */
@@ -94,7 +103,7 @@
     const draft = {};
     for (const key of Object.keys(base)) {
       const slot = base[key];
-      draft[key] = { resin: slot.resin, pct: slot.index > 0 && slot.pct > 0 ? String(slot.pct) : "" };
+      draft[key] = { resin: slot.resin, pct: textOf(slot.pct) };
     }
     return draft;
   }
@@ -113,8 +122,7 @@
   /**
    * The contract-shaped list of what the draft changes: an entry per
    * hopper whose resin or blend differs from the base, naming only what
-   * differs; never a blend at index 0. A blend that is not a number is
-   * skipped here - problemsFor says so, and Apply is withheld on it.
+   * differs. A blend that is not a number is skipped here - problemsFor says so, and Apply is withheld on it.
    */
   function changesFor(base, draft, sameResin) {
     const same = typeof sameResin === "function" ? sameResin : plainSame;
@@ -126,13 +134,21 @@
       const entry = { layer: from.layer, index: from.index };
       const resin = String(to.resin == null ? "" : to.resin).trim().replace(/\s+/g, " ");
       if (!same(resin, from.resin)) entry.resin = resin;
-      if (from.index > 0) {
-        const pct = pctOf(to.pct);
-        if (Number.isFinite(pct) && pct !== from.pct) entry.pct = pct;
-      }
+      const pct = pctOf(to.pct);
+      if (Number.isFinite(pct) && pct !== from.pct) entry.pct = pct;
       if (entry.resin !== undefined || entry.pct !== undefined) out.push(Object.freeze(entry));
     }
     return out;
+  }
+
+  /**
+   * The changes the operator can see. A share waiting on an H1 with no
+   * resin is sent like any other, but its row shows no blend, so it is
+   * neither marked nor counted.
+   */
+  function shownChanges(changes, draft) {
+    return changes.filter(change => change.index !== 0 || change.resin !== undefined
+      || String((draft[`${change.layer}:0`] || {}).resin || "").trim() !== "");
   }
 
   /** The fields that cannot be sent as typed: [{ key, message }]. */
@@ -140,7 +156,7 @@
     const out = [];
     for (const key of Object.keys(base)) {
       const to = draft && draft[key];
-      if (!to || base[key].index === 0) continue;
+      if (!to) continue;
       const message = pctProblem(to.pct);
       if (message) out.push(Object.freeze({ key, message }));
     }
@@ -152,54 +168,79 @@
   }
 
   /**
-   * H1's live preview for a layer: 100 less the draft's other blends.
-   * `value` is null while any other blend is not a number; `over` says
-   * the others already exceed 100 (the preview then shows nothing).
+   * One layer balanced after `keys` (all on it) were edited: their blends
+   * stand, and the hopper holding the most of the rest takes up the
+   * difference, by the application's own rule (`balance`). `typed`, a Map
+   * of key -> the number the operator last entered, settles it first when
+   * those come to 100 by themselves: then they are the whole recipe.
+   * Writes the draft's text; false when nothing could be balanced (a
+   * field that is no number, or more than one hopper can give), leaving
+   * every other field alone.
    */
-  function derivedH1(base, draft, layerId) {
-    let total = 0;
-    for (const slot of layerSlots(base, layerId)) {
-      if (slot.index === 0) continue;
-      const to = draft && draft[slot.key];
-      const pct = pctOf(to ? to.pct : "");
-      if (Number.isNaN(pct)) return { value: null, over: false, total: null };
-      total += pct;
+  function settle(base, draft, keys, balance, typed) {
+    const slots = layerSlots(base, base[keys[0]].layer);
+    const pcts = slots.map(slot => pctOf(draft[slot.key].pct));
+    if (pcts.some(pct => Number.isNaN(pct) || pct < 0 || pct > 100)) return false;
+    const entered = slots.map(slot => (typed && typed.has(slot.key) ? typed.get(slot.key) : 0));
+    let next = null;
+    if (Math.abs(entered.reduce((sum, pct) => sum + pct, 0) - 100) < 1e-6) {
+      next = entered;
+    } else if (typeof balance === "function") {
+      const edits = {};
+      slots.forEach((slot, at) => { if (keys.includes(slot.key)) edits[at] = pcts[at]; });
+      const result = balance(slots.map((slot, at) => ({ resinName: draft[slot.key].resin, pct: pcts[at] })), edits);
+      if (result && result.valid) next = result.pcts;
+    } else {
+      const first = Math.round((100 - pcts.slice(1).reduce((sum, pct) => sum + pct, 0)) * 1e6) / 1e6;
+      if (first >= 0 && !keys.includes(slots[0].key)) next = [first].concat(pcts.slice(1));
     }
-    const value = Math.round((100 - total) * 1000) / 1000;
-    return { value: total > 100 ? null : value, over: total > 100, total };
+    if (!next) return false;
+    slots.forEach((slot, at) => { if (next[at] !== pcts[at]) draft[slot.key].pct = textOf(next[at]); });
+    return true;
   }
 
   /**
-   * Each layer's hoppers 2-6 against the application's own rule, so the
-   * foot can say which layer would be refused before Apply asks. Without
-   * a validator the rule is the same one, restated.
+   * Whether each layer would be taken, so the foot can say which would be
+   * refused before Apply asks: every blend in range, by the application's
+   * own rule, and - where a blend was changed - the layer at 100.
    */
   function totalsFor(base, draft, model, validate) {
     const out = [];
     const layers = model && Array.isArray(model.layers) ? model.layers : [];
     for (const layer of layers) {
-      const others = layerSlots(base, layer.id).filter(slot => slot.index > 0).map(slot => pctOf(draft && draft[slot.key] ? draft[slot.key].pct : ""));
-      if (others.some(Number.isNaN)) { out.push(Object.freeze({ layer: layer.id, ok: false, message: NOT_A_NUMBER })); continue; }
-      let result;
+      const slots = layerSlots(base, layer.id);
+      const pcts = slots.map(slot => pctOf(draft && draft[slot.key] ? draft[slot.key].pct : ""));
+      const answer = message => out.push(Object.freeze({ layer: layer.id, ok: !message, message }));
+      if (pcts.some(Number.isNaN)) { answer(NOT_A_NUMBER); continue; }
+      if (pcts.some(pct => pct < 0 || pct > 100)) { answer(OUT_OF_RANGE); continue; }
+      const total = Math.round(pcts.reduce((sum, pct) => sum + pct, 0) * 1000) / 1000;
+      if (slots.some((slot, at) => pcts[at] !== slot.pct) && total !== 100) {
+        const by = Math.round(Math.abs(total - 100) * 1000) / 1000;
+        answer(total > 100
+          ? `This layer totals ${total}%. Take ${by}% off another hopper.`
+          : `This layer totals ${total}%. The other ${by}% is not on any hopper.`);
+        continue;
+      }
+      let result = null;
       if (typeof validate === "function") {
-        try { result = validate(others); } catch (error) { result = null; }
+        try { result = validate(pcts.slice(1)); } catch (error) { result = null; }
       }
-      if (!result) {
-        const total = others.reduce((sum, value) => sum + value, 0);
-        result = others.some(value => value < 0 || value > 100)
-          ? { valid: false, message: OUT_OF_RANGE }
-          : { valid: total <= 100, total, message: total <= 100 ? "" : OVER_TOTAL };
-      }
-      out.push(Object.freeze({ layer: layer.id, ok: !!result.valid, message: result.valid ? "" : String(result.message || OVER_TOTAL) }));
+      answer(result && !result.valid ? String(result.message || OVER_TOTAL) : "");
     }
     return out;
   }
 
+  /** Whether a blend for several rows reaches this one: always, but for an
+   * H1 picked with others of its layer, which takes what they leave. */
+  function takesBlend(base, keys, key) {
+    return base[key].index > 0 || !keys.some(other => other !== key && base[other] && base[other].layer === base[key].layer);
+  }
+
   /**
    * One value into many rows: the selected keys take `resin` where one
-   * is given and `pct` where one is given (never at index 0). Returns
-   * how many fields moved, so the caller can say so; a fill naming
-   * nothing, or only a blend for H1s, moves none.
+   * is given and `pct` where one is given (takesBlend). Returns how many
+   * fields moved, so the caller can say so; a fill naming nothing moves
+   * none.
    */
   function fillInto(base, draft, keys, values) {
     const resin = String(values && values.resin != null ? values.resin : "").trim().replace(/\s+/g, " ");
@@ -210,7 +251,7 @@
       const to = draft && draft[key];
       if (!slot || !to) continue;
       if (resin !== "" && to.resin !== resin) { to.resin = resin; moved += 1; }
-      if (pct !== "" && slot.index > 0 && to.pct !== pct) { to.pct = pct; moved += 1; }
+      if (pct !== "" && takesBlend(base, keys, key) && to.pct !== pct) { to.pct = pct; moved += 1; }
     }
     return moved;
   }
@@ -231,6 +272,6 @@
 
   return Object.freeze({
     NOT_A_NUMBER, OUT_OF_RANGE, OVER_TOTAL,
-    pctOf, pctProblem, baseFrom, draftFrom, rebase, changesFor, problemsFor, derivedH1, totalsFor, fillInto, summary, applied
+    pctOf, pctProblem, baseFrom, draftFrom, rebase, changesFor, shownChanges, problemsFor, settle, totalsFor, takesBlend, fillInto, summary, applied
   });
 });

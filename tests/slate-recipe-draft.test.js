@@ -1,8 +1,8 @@
 "use strict";
 
 /* slate-recipe-draft.js: the bulk edit's arithmetic - the base, the diff
- * against the contract's shape, H1's preview, the layer totals against
- * the application's own rule, the foot's words. Pure. */
+ * against the contract's shape, the balance after an edit, the layer
+ * totals against the application's own rule, the foot's words. Pure. */
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -28,13 +28,13 @@ test("the base lists every slot of the shown recipe by the rows' keys, resin as 
   assert.deepEqual(base["A:1"], { key: "A:1", layer: "A", index: 1, hopper: "A2", resin: "LD105", pct: 30 });
   assert.deepEqual(base["A:3"], { key: "A:3", layer: "A", index: 3, hopper: "A4", resin: "", pct: 0 });
   const text = draft.draftFrom(base);
-  assert.deepEqual(text["A:0"], { resin: "HX204", pct: "" }, "H1's blend is derived: its draft carries no text");
+  assert.deepEqual(text["A:0"], { resin: "HX204", pct: "60" });
   assert.deepEqual(text["A:1"], { resin: "LD105", pct: "30" });
   assert.deepEqual(text["A:3"], { resin: "", pct: "" });
   assert.ok(Object.isFrozen(base["A:1"]));
 });
 
-test("the diff names only what differs on each hopper - resin, blend or both - never a blend at index 0, and nothing for an unchanged row", () => {
+test("the diff names only what differs on each hopper - resin, blend or both - and nothing for an unchanged row", () => {
   const base = baseNow();
   const text = draft.draftFrom(base);
   text["A:0"].resin = "hx204";          // the same code, as the application compares it
@@ -50,10 +50,12 @@ test("the diff names only what differs on each hopper - resin, blend or both - n
     { layer: "B", index: 1, resin: "SL710", pct: 25 }
   ]);
   for (const entry of changes) assert.ok(Object.isFrozen(entry));
-  // H1's resin may change; its blend never rides along.
+  // H1 the same way: its blend only when it moved.
   text["A:0"].resin = "NEW-1";
   const h1 = draft.changesFor(base, text, source.sameResin).find(entry => entry.index === 0);
   assert.deepEqual(h1, { layer: "A", index: 0, resin: "NEW-1" });
+  text["A:0"].pct = "55";
+  assert.deepEqual(draft.changesFor(base, text, source.sameResin)[0], { layer: "A", index: 0, resin: "NEW-1", pct: 55 });
   // The contract accepts the list exactly as shaped.
   const normalized = contract.normalizeArguments("setHopperAssignments", { recipe: "current", hoppers: draft.changesFor(base, text, source.sameResin) });
   assert.ok(!normalized.error, normalized.error && normalized.error.message);
@@ -95,35 +97,68 @@ test("a blend that is not a number, or out of range, is a problem on that field 
   assert.ok(Number.isNaN(draft.pctOf("x")));
 });
 
-test("H1's preview is 100 less the layer's other blends as typed: null while one is not a number, over when they exceed 100", () => {
+const balance = validation.balanceHopperBlends;
+const pctsOf = (text, layer) => [0, 1, 2, 3, 4, 5].map(index => text[`${layer}:${index}`].pct);
+
+test("settle: after an edit the application's rule moves the highest other blend, as text; the edited keys stand", () => {
   const base = baseNow();
   const text = draft.draftFrom(base);
-  assert.deepEqual(draft.derivedH1(base, text, "A"), { value: 60, over: false, total: 40 });
+  assert.deepEqual(pctsOf(text, "A"), ["60", "30", "10", "", "", ""]);
   text["A:3"].pct = "12.5";
-  assert.deepEqual(draft.derivedH1(base, text, "A"), { value: 47.5, over: false, total: 52.5 });
-  text["A:4"].pct = "60";
-  assert.deepEqual(draft.derivedH1(base, text, "A"), { value: null, over: true, total: 112.5 });
-  text["A:4"].pct = "abc";
-  assert.deepEqual(draft.derivedH1(base, text, "A"), { value: null, over: false, total: null });
-  assert.deepEqual(draft.derivedH1(base, text, "C"), { value: 80, over: false, total: 20 });
+  assert.equal(draft.settle(base, text, ["A:3"], balance), true);
+  assert.deepEqual(pctsOf(text, "A"), ["47.5", "30", "10", "12.5", "", ""], "H1 holds the most here");
+  text["A:0"].pct = "5";
+  assert.equal(draft.settle(base, text, ["A:0"], balance), true);
+  assert.deepEqual(pctsOf(text, "A"), ["5", "72.5", "10", "12.5", "", ""], "H1 typed: the next highest takes it");
+  text["A:2"].pct = "";
+  draft.settle(base, text, ["A:2"], balance);
+  assert.deepEqual(pctsOf(text, "A"), ["5", "82.5", "", "12.5", "", ""], "taken off H3: to H2, not H1");
+  // Too much for one hopper, or a field that is no number: nothing else moves.
+  text["A:3"].pct = "99";
+  assert.equal(draft.settle(base, text, ["A:3"], balance), false);
+  text["A:3"].pct = "x";
+  assert.equal(draft.settle(base, text, ["A:3"], balance), false);
+  assert.deepEqual(pctsOf(text, "A"), ["5", "82.5", "", "x", "", ""]);
+  // Without the application's rule, H1 takes the rest.
+  const plain = draft.draftFrom(base);
+  plain["A:1"].pct = "20";
+  assert.equal(draft.settle(base, plain, ["A:1"], null), true);
+  assert.deepEqual(pctsOf(plain, "A").slice(0, 3), ["70", "20", "10"]);
 });
 
-test("the totals ask the application's own rule per layer, and say which layer would be refused", () => {
+test("the totals say which layer does not come to 100, and by how much; a layer whose blends were not touched is left alone", () => {
   const current = resolved();
   const base = baseNow();
   const text = draft.draftFrom(base);
-  const fine = draft.totalsFor(base, text, current.line, validation.validateHopperPercentages);
-  assert.deepEqual(fine, [{ layer: "A", ok: true, message: "" }, { layer: "B", ok: true, message: "" }, { layer: "C", ok: true, message: "" }]);
-  text["B:2"].pct = "85";
-  const over = draft.totalsFor(base, text, current.line, validation.validateHopperPercentages);
-  assert.equal(over[1].ok, false);
-  assert.equal(over[1].message, "Hopper percentages 2–6 cannot total more than 100%.");
-  assert.equal(over[0].ok, true);
-  // Without the validator the same rule, restated; a throwing one is no validator.
-  assert.equal(draft.totalsFor(base, text, current.line, null)[1].message, draft.OVER_TOTAL);
-  assert.equal(draft.totalsFor(base, text, current.line, () => { throw new Error("no"); })[1].ok, false);
-  text["B:2"].pct = "x";
-  assert.equal(draft.totalsFor(base, text, current.line, validation.validateHopperPercentages)[1].message, draft.NOT_A_NUMBER);
+  const totals = () => draft.totalsFor(base, text, current.line, validation.validateHopperPercentages);
+  assert.deepEqual(totals(), [{ layer: "A", ok: true, message: "" }, { layer: "B", ok: true, message: "" }, { layer: "C", ok: true, message: "" }]);
+  text["A:3"].pct = "45";
+  assert.deepEqual(totals()[0], { layer: "A", ok: false, message: "This layer totals 145%. Take 45% off another hopper." });
+  assert.equal(totals()[1].ok, true);
+  text["A:3"].pct = "";
+  text["A:1"].pct = "27";
+  assert.deepEqual(totals()[0], { layer: "A", ok: false, message: "This layer totals 97%. The other 3% is not on any hopper." });
+  text["A:1"].pct = "x";
+  assert.equal(totals()[0].message, draft.NOT_A_NUMBER);
+  text["A:1"].pct = "120";
+  assert.equal(totals()[0].ok, false);
+  // An emptied layer stands at 0 until something is entered: not a fault.
+  const bare = Object.fromEntries(Object.entries(base).map(([key, slot]) => [key, slot.layer === "C" ? { ...slot, pct: 0, resin: "" } : slot]));
+  assert.equal(draft.totalsFor(bare, draft.draftFrom(bare), current.line, validation.validateHopperPercentages)[2].ok, true);
+  // A validator that throws is no validator.
+  assert.equal(draft.totalsFor(base, draft.draftFrom(base), current.line, () => { throw new Error("no"); })[1].ok, true);
+});
+
+test("a share waiting on an H1 with no resin is sent but not counted: the row shows nothing to have changed", () => {
+  const base = Object.fromEntries(Object.entries(baseNow()).map(([key, slot]) => [key, key === "A:0" ? { ...slot, resin: "" } : slot]));
+  const text = draft.draftFrom(base);
+  text["A:3"].pct = "5";
+  draft.settle(base, text, ["A:3"], balance);
+  const changes = draft.changesFor(base, text, source.sameResin);
+  assert.deepEqual(changes, [{ layer: "A", index: 0, pct: 55 }, { layer: "A", index: 3, pct: 5 }]);
+  assert.deepEqual(draft.shownChanges(changes, text), [{ layer: "A", index: 3, pct: 5 }]);
+  text["A:0"].resin = "HX204";
+  assert.equal(draft.shownChanges(draft.changesFor(base, text, source.sameResin), text).length, 2);
 });
 
 test("a rebase moves one slot of the base under the draft, so a foreign change that matches what was typed sends nothing", () => {
@@ -147,16 +182,18 @@ test("the foot's words", () => {
   assert.equal(draft.applied([{}, {}]), "2 hoppers changed.");
 });
 
-test("a fill writes one resin and/or one blend into the keys given: blank leaves that field alone, H1 takes the resin only, and what already matches is not counted", () => {
+test("a fill writes one resin and/or one blend into the keys given: blank leaves that field alone, H1 takes the blend only when it is picked alone in its layer, and what already matches is not counted", () => {
   const base = baseNow();
   const text = draft.draftFrom(base);
   assert.equal(draft.fillInto(base, text, ["A:0", "A:1", "A:3"], { resin: " LL318 ", pct: "" }), 3);
   assert.deepEqual([text["A:0"].resin, text["A:1"].resin, text["A:3"].resin], ["LL318", "LL318", "LL318"]);
   assert.equal(text["A:1"].pct, "30", "a resin-only fill moved a blend");
   assert.equal(draft.fillInto(base, text, ["A:0", "A:1", "A:3"], { resin: "", pct: "20" }), 2, "H1 took a blend");
-  assert.deepEqual([text["A:0"].pct, text["A:1"].pct, text["A:3"].pct], ["", "20", "20"]);
+  assert.deepEqual([text["A:0"].pct, text["A:1"].pct, text["A:3"].pct], ["60", "20", "20"]);
   assert.equal(draft.fillInto(base, text, ["A:1"], { resin: "LL318", pct: "20" }), 0, "an unchanged fill counted");
-  assert.equal(draft.fillInto(base, text, ["A:0"], { pct: "5" }), 0);
+  const alone = draft.draftFrom(base);
+  assert.equal(draft.fillInto(base, alone, ["A:0", "B:1"], { pct: "5" }), 2, "H1 is the only one picked on A");
+  assert.deepEqual([alone["A:0"].pct, alone["B:1"].pct], ["5", "5"]);
   assert.equal(draft.fillInto(base, text, ["Z:9"], { resin: "X" }), 0);
   assert.equal(draft.fillInto(base, text, [], { resin: "X" }), 0);
   assert.equal(draft.fillInto(base, text, ["A:2"], {}), 0);

@@ -18,6 +18,7 @@ const contract = require("../station-command-contract.js");
 const commandBridge = require("../station-command-bridge.js");
 const hookups = require("../hookup-sources.js");
 const rearrangement = require("../hopper-rearrangement.js");
+const validation = require("../validation.js");
 
 const ROOT = path.join(__dirname, "..");
 
@@ -164,7 +165,7 @@ const CATALOG = [
  * application's executor replaced by the smallest thing that answers
  * in its shapes: a mutable copy of the fixture, the executor's own
  * no-op rule (an unchanged value changes nothing, saves nothing, records
- * nothing), H1 derived from the rest, sources resin-guarded and outside
+ * nothing), the highest hopper balancing the rest, sources resin-guarded and outside
  * history. The snapshot each answer carries is built the way the state
  * bridge builds its own - frozen, hoppers by index, sources by position -
  * and read back through station-source's hopperStateFrom, so the editor
@@ -212,15 +213,11 @@ function fakeApp(options) {
       return done(true);
     },
     setHopperBlend(args) {
-      if (args.index === 0) return contract.failure("h1_derived");
-      const others = hoppers.slice(1).map((h, i) => (i === args.index - 1 ? args.pct : h.pct));
-      const total = others.reduce((sum, v) => sum + v, 0);
-      if (total > 100) return contract.failure("blend_total", { total, message: "Hopper percentages 2–6 cannot total more than 100%." });
-      const hopper = hoppers[args.index];
-      if (hopper.pct === args.pct) return done(false);
+      if (hoppers[args.index].pct === args.pct) return done(false);
+      const balance = validation.balanceHopperBlend(hoppers, args.index, args.pct);
+      if (!balance.valid) return contract.failure("blend_total", { total: balance.total, message: balance.message });
       log.history.push(`blend ${args.recipe}`);
-      hopper.pct = args.pct;
-      hoppers[0].pct = 100 - total;
+      balance.pcts.forEach((pct, i) => { hoppers[i].pct = pct; });
       return done(true);
     },
     setSource(args) {
@@ -356,7 +353,7 @@ test("the editor is a stacked list, not a table: one item per hopper, badge, per
   assert.equal(pct.tagName, "INPUT");
   assert.equal(pct.value, "60");
   assert.equal(pct.getAttribute("inputmode"), "decimal");
-  assert.ok(pct.hasAttribute("readonly"), "H1's share is derived from the others: its field is read-only even while editing");
+  assert.ok(!pct.hasAttribute("readonly"), "H1's percentage is editable like the others");
   assert.ok(!items[1].querySelector(".station-editor__pct-input").hasAttribute("readonly"), "D2's percentage is editable");
   assert.equal(pct.getAttribute("aria-label"), "D1 blend percentage");
 
@@ -588,7 +585,7 @@ test("the arrow keys move between hoppers in the same slot, falling back to what
 });
 
 test("a key pressed on the read-only percentage says why nothing changed", () => {
-  const { root } = build();
+  const { root } = build({ capabilities: ["setHopperResin", "setSource"] });
   const input = root.querySelector("[data-hopper='D1']").querySelector("[data-slot='pct']");
   input.dispatchEvent(event("keydown", { key: "Tab" }));
   assert.equal(root.querySelector(".station-editor__note").textContent, "");
@@ -1269,7 +1266,7 @@ test("percentage: a value the application refuses is not written; the draft stay
   assert.equal(pct.getAttribute("aria-invalid"), null);
 });
 
-test("percentage: an unchanged value is not a command, a blank one is the grid's zero, and H1 cannot be typed into", () => {
+test("percentage: an unchanged value is not a command, a blank one is the grid's zero, and H1 is typed into like the others", () => {
   const { root, app } = build({ activeElement: () => focused });
   const pct = pctOf(root, "D2");
   pct.focus();
@@ -1292,12 +1289,14 @@ test("percentage: an unchanged value is not a command, a blank one is the grid's
   assert.equal(app.calls[1].args.pct, 0);
   assert.equal(app.pctOf(1), 0);
   assert.equal(pct.value, "0");
-  // H1 is derived: its field is read-only whatever the bridge offers.
   const h1 = pctOf(root, "D1");
-  assert.ok(h1.hasAttribute("readonly"));
-  h1.dispatchEvent(event("keydown", { key: "5" }));
-  assert.match(noteOf(root), /D1's percentage was not changed: hopper 1's share is calculated from hoppers 2-6/);
-  assert.equal(app.calls.length, 2);
+  assert.ok(!h1.hasAttribute("readonly"));
+  h1.focus();
+  h1.dispatchEvent(event("focus", { bubbles: false }));
+  const before = app.pctOf(0);
+  typeAndEnter(h1, String(before - 5));
+  assert.deepEqual(app.calls[2].args, { recipe: "current", layer: "D", index: 0, pct: before - 5 });
+  assert.equal(app.pctOf(0), before - 5);
 });
 
 test("percentage: a draft survives an unrelated value-only publish, and a change underneath is still reported", () => {

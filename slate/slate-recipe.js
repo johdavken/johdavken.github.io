@@ -147,7 +147,7 @@
   const GRIP_TITLE = "Drag onto another hopper to move this assignment there";
   const FILL_LABEL = "Fill";
   const FILL_NOTHING = "Enter a resin or a blend to fill into the selected hoppers.";
-  const FILL_NONE = "Nothing to fill: the selected hoppers already hold that, or only hopper 1 was selected for a blend.";
+  const FILL_NONE = "Nothing to fill: the selected hoppers already hold that.";
   const selectedLabel = count => (count === 1 ? "1 selected" : `${count} selected`);
   const discardLabel = count => (count === 1 ? "Discard 1 change" : `Discard ${count} changes`);
   const discardedNote = count => (count === 1 ? "The bulk edit was closed; 1 change was not applied." : `The bulk edit was closed; ${count} changes were not applied.`);
@@ -262,6 +262,7 @@
    * @param {object} [ctx.print]         a printer (slate-print.js's create) - built here by default
    * @param {object|function} [ctx.recipes]  the recipes bridge (or () -> it), for "Save as recipe"
    * @param {function} [ctx.validate]    the application's validateHopperPercentages, for the bulk edit's totals
+   * @param {function} [ctx.balance]     the application's balanceHopperBlends, for the bulk edit's blends
    */
   function create(doc, ctx) {
     const settings = ctx || {};
@@ -278,6 +279,7 @@
     const commands = () => commandsFor(current);
     const recipesFor = typeof settings.recipes === "function" ? settings.recipes : () => settings.recipes || null;
     const validate = typeof settings.validate === "function" ? settings.validate : null;
+    const balance = typeof settings.balance === "function" ? settings.balance : null;
     // Drawn for a finger (slate/slate-tier.js, via the boot): editors keep
     // the keyboard's hide key from cancelling or committing, and nothing
     // pops the keyboard unasked.
@@ -528,10 +530,6 @@
       const id = text(doc, "span", "slate-hopper__id", hopper.id, { "data-slate-handle": "" });
       const resin = text(doc, "button", "slate-hopper__resin", cells.resin, { type: "button", "data-slate-edit": "resin", "data-able": "false", "aria-label": `Resin for ${hopper.id}` });
       const pct = text(doc, "button", "slate-hopper__pct", cells.pct, { type: "button", "data-slate-edit": "pct", "data-able": "false", "aria-label": `Blend for ${hopper.id}` });
-      if (hopper.index === 0) {
-        pct.setAttribute("data-derived", "");
-        pct.setAttribute("title", "Calculated from hoppers 2–6");
-      }
       row.appendChild(id);
       row.appendChild(resin);
       row.appendChild(pct);
@@ -951,9 +949,8 @@
         for (const entry of body.rows.values()) {
           entry.cells.resin.setAttribute("data-able", able.resin && !busy ? "true" : "false");
           entry.cells.resin.setAttribute("title", able.resin && !busy ? "Change the resin" : `Cannot change here: ${held("resin")}`);
-          const derived = entry.index === 0;
-          entry.cells.pct.setAttribute("data-able", able.blend && !derived && !busy ? "true" : "false");
-          if (!derived) entry.cells.pct.setAttribute("title", able.blend && !busy ? "Change the blend" : `Cannot change here: ${held("blend")}`);
+          entry.cells.pct.setAttribute("data-able", able.blend && !busy ? "true" : "false");
+          entry.cells.pct.setAttribute("title", able.blend && !busy ? "Change the blend" : `Cannot change here: ${held("blend")}`);
           const movable = able.move && !busy && !entry.row.classList.contains("is-empty");
           entry.row.classList.toggle("is-movable", movable);
           // The badge a finger may lift (recipe-edit.css holds the page still under it).
@@ -1216,7 +1213,6 @@
       const able = actionsModule.abilities(bridge, guard());
       const control = target.slot === "pct" ? "blend" : target.slot;
       const slotAble = target.slot === "resin" ? able.resin : (target.slot === "pct" ? able.blend : able.share);
-      if (target.slot === "pct" && target.index === 0) { say("Hopper 1's blend is calculated from hoppers 2–6."); return null; }
       if (!slotAble) { say(`Cannot change the ${SLOT_LABEL[target.slot]} here: ${actionsModule.reason(bridge, control, guard())}`); return null; }
       editing = target;
       const host = target.entry ? target.entry.row : target.head.head;
@@ -1658,7 +1654,7 @@
       const changes = form.view.changes();
       const problems = form.view.problems();
       const totals = form.view.totals().filter(total => !total.ok);
-      body.bulk.summary.textContent = form.auto && !changes.length ? DRAFT_IDLE : draftModule.summary(changes);
+      body.bulk.summary.textContent = form.auto && !changes.length ? DRAFT_IDLE : draftModule.summary(form.view.shownChanges());
       if (form.auto) {
         // Nothing to discard, no Cancel; and the rest waits exactly while there are changes.
         show(body.bulk.cancel, changes.length > 0);
@@ -1749,6 +1745,7 @@
         resins,
         sameResin: sourceModule.sameResin,
         validate,
+        balance,
         onChange: () => paintForm(),
         onLast: () => { if (typeof body.bulk.apply.focus === "function") body.bulk.apply.focus(); },
         onPick: () => paintFill(),
@@ -1803,7 +1800,7 @@
     /** Close and say what was lost, when something was. */
     function discardForm(message) {
       if (!form) return;
-      const count = form.view.changes().length;
+      const count = form.view.shownChanges().length;
       closeForm();
       if (message) say(message);
       else if (count > 0) say(discardedNote(count));
@@ -1818,7 +1815,7 @@
     // Cancel: at once with nothing to lose; armed for a moment otherwise.
     function discardOrArm() {
       if (!form) return;
-      const count = form.view.changes().length;
+      const count = form.view.shownChanges().length;
       if (count === 0) { closeForm(); ensureForm(); return; }
       if (form.body.bulk.cancel.hasAttribute("data-armed")) { discardForm(); ensureForm(); return; }
       form.body.bulk.cancel.setAttribute("data-armed", "");
@@ -1834,11 +1831,12 @@
       const bridge = commands();
       if (!actionsModule.abilities(bridge, guard()).assign) { setBulkNote(`Cannot apply: ${actionsModule.reason(bridge, "assign", guard())}`); return null; }
       const changes = open.view.changes();
+      const shown = open.view.shownChanges();
       disarmCancel();
       const result = actionsModule.applyAssignments(bridge, body.recipe, changes);
       if (result && result.ok) {
         closeForm();
-        if (result.changed) { onCommitted(result); say(draftModule.applied(changes)); }
+        if (result.changed) { onCommitted(result); say(draftModule.applied(shown)); }
         ensureForm();
         return result;
       }
@@ -2058,7 +2056,7 @@
       showWeights,
       weights: () => (weightsShown && weightsView ? weightsView : null),
       onShow: () => ensureForm(),
-      bulk: () => (form ? { recipe: form.recipe, changes: form.view.changes().length, armed: form.body.bulk.cancel.hasAttribute("data-armed"), picked: form.view.picked(), auto: !!form.auto } : null),
+      bulk: () => (form ? { recipe: form.recipe, changes: form.view.shownChanges().length, armed: form.body.bulk.cancel.hasAttribute("data-armed"), picked: form.view.picked(), auto: !!form.auto } : null),
       onHide
     });
   }

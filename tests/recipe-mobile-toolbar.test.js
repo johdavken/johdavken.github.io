@@ -246,8 +246,8 @@ test("Copy snapshots the selected hoppers; Paste writes the buffer back position
   assert.match(editor, /function copySelectedHoppers\(\)\{[\s\S]*?recipeCellClipboard = keys\.map\(key=>\{[\s\S]*?resinName: normName\([\s\S]*?pct: [\s\S]*?clampNum/);
   // Paste: positional, clamped to the shorter of buffer / selection.
   assert.match(editor, /function pasteHoppersIntoSelection\(\)\{[\s\S]*?Math\.min\(keys\.length, recipeCellClipboard\.length\)/);
-  // Paste is one undo step and repaints each touched layer's automatic H1.
-  assert.match(editor, /function pasteHoppersIntoSelection\(\)\{[\s\S]*?snapshotRecipeEdit\(\)[\s\S]*?recomputeAutoH1\(L\)[\s\S]*?recordRecipeEdit\(historyBefore\)/);
+  // Paste is one undo step and brings each touched layer back to 100.
+  assert.match(editor, /function pasteHoppersIntoSelection\(\)\{[\s\S]*?snapshotRecipeEdit\(\)[\s\S]*?rebalanceLayer\(L, indexes\)[\s\S]*?recordRecipeEdit\(historyBefore\)/);
   // Wiring + enable/disable rules.
   assert.match(editor, /copyCellsButton\?\.addEventListener\("click", copySelectedHoppers\);/);
   assert.match(editor, /pasteCellsButton\?\.addEventListener\("click", pasteHoppersIntoSelection\);/);

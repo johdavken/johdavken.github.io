@@ -888,7 +888,7 @@
 
 /* A cell that edits says so without a hover to find it. */
 .slate-root[data-input="touch"] .slate-hopper__resin[data-able="true"],
-.slate-root[data-input="touch"] .slate-hopper__pct[data-able="true"]:not([data-derived]),
+.slate-root[data-input="touch"] .slate-hopper__pct[data-able="true"],
 .slate-root[data-input="touch"] .slate-layer__share[data-able="true"] {
   text-decoration: underline dotted var(--slate-text-faint);
   text-underline-offset: 4px;
@@ -1271,8 +1271,7 @@
 
 .slate-root[data-layers="grid"] .slate-hopper__input,
 .slate-root[data-layers="grid"] .slate-editor-field,
-.slate-root[data-layers="grid"] .slate-hopper__draft-pct,
-.slate-root[data-layers="grid"] .slate-hopper__draft-h1 {
+.slate-root[data-layers="grid"] .slate-hopper__draft-pct {
   grid-area: pct;
   --slate-field-width: 5em;
 }
@@ -1486,11 +1485,6 @@
   letter-spacing: -0.03em;
 }
 
-/* Hopper 1's blend reads as the others do, as on the floor UI's phone. */
-.slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__pct[data-derived] {
-  color: inherit;
-}
-
 .slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__resin {
   grid-area: resin;
   min-width: 0;
@@ -1675,8 +1669,7 @@
 /* The draft's blend reads as the plain one: large at the tile's foot, at
    its left, the "%" small beside it. The field is as wide as its figure
    (field-sizing), so the "%" follows the number. */
-.slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__draft-pctwrap,
-.slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__draft-h1 {
+.slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__draft-pctwrap {
   grid-area: pct;
   align-self: end;
   justify-self: start;
@@ -1684,8 +1677,7 @@
   margin-top: var(--slate-space-1);
 }
 
-.slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__draft-pct,
-.slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__draft-h1 {
+.slate-root[data-input="touch"][data-viewport="phone"] .slate-hopper__draft-pct {
   --slate-field-width: auto;
   field-sizing: content;
   min-width: 1ch;
@@ -1833,13 +1825,6 @@
 
 .slate-hopper__draft-pct:placeholder-shown + .slate-hopper__draft-unit {
   visibility: hidden;
-}
-
-.slate-recipe.is-form .slate-hopper__draft-h1 {
-  color: inherit;
-  font-size: var(--slate-text-lg);
-  font-weight: 700;
-  letter-spacing: -0.02em;
 }
 
 @media (hover: hover) {

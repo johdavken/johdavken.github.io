@@ -47,6 +47,7 @@ function block(startAnchor, endAnchor) {
 const LIFTED = [
   block("    function isResinOnlyCopyTarget(lineType, toName){", "\n    }\n"),
   block("    function recomputeAutoH1(layer){", "\n    }\n"),
+  block("    function rebalanceLayer(layer, indexes){", "\n    }\n"),
   block("    function recomputeAutoFirstLayerPct(layers){", "\n    }\n"),
   block("    function ensureNextRecipeWorking(){", "    function hasPlannedRecipe(){"),
   block("    const RECIPE_HISTORY_LIMIT = 40;", "    /* The plan's own percentage totals"),
@@ -309,10 +310,9 @@ test("setHopperBlend sets the hopper's share and re-derives H1, on Current and o
   assert.equal(h.recipeEditHistory.next.undo.length, 1);
 });
 
-test("setHopperBlend refuses H1, a blend that would exceed 100, and is a no-op at the same value", () => {
+test("setHopperBlend sets H1 like any other hopper, refuses a blend that would exceed 100, and is a no-op at the same value", () => {
   const h = boot();
   const before = h.stateJson();
-  assert.equal(h.dispatch("setHopperBlend", Object.assign({}, CUR, { index: 0, pct: 50 })).code, "h1_derived");
   const over = h.dispatch("setHopperBlend", Object.assign({}, CUR, { index: 2, pct: 70 }));
   assert.equal(over.code, "blend_total");
   assert.equal(over.total, 110, "40 already on A2 plus the 70 asked for");
@@ -326,17 +326,42 @@ test("setHopperBlend refuses H1, a blend that would exceed 100, and is a no-op a
   const edge = h.dispatch("setHopperBlend", Object.assign({}, CUR, { index: 1, pct: 100 }));
   assert.equal(edge.ok, true);
   assert.equal(h.hopper("current", "A", 0).pct, 0);
+  // H1 typed: the highest other hopper gives it.
+  assert.equal(h.dispatch("setHopperBlend", Object.assign({}, CUR, { index: 0, pct: 15 })).ok, true);
+  assert.deepEqual(h.state.layers[0].hoppers.map(x => x.pct), [15, 85, 0, 0, 0, 0]);
 });
 
-/* The line panel's balancing: with Hopper 1 empty, the difference comes
- * out of (and goes back into) the first hopper in use. */
+/* The difference comes out of (and goes back into) the hopper holding the
+ * most. */
 function emptyH1Layer(h) {
   const hoppers = h.state.layers[0].hoppers;
   const set = [["", 0], ["", 0], ["", 0], ["HD-4", 90], ["LL-5", 10], ["", 0]];
   set.forEach(([resinName, pct], i) => { hoppers[i].resinName = resinName; hoppers[i].pct = pct; hoppers[i].track = false; });
 }
 
-test("setHopperBlend with an empty H1 takes the difference from the first hopper in use, in one edit", () => {
+test("the operator's case: H4 at 97, the 3 taken off H6 goes to H4 - typed, cleared, or sent as a list, on Current and on Next", () => {
+  const set = [["", 0], ["", 0], ["", 0], ["MAIN", 97], ["", 0], ["MB", 3]];
+  const edits = [
+    ["setHopperBlend", { layer: "A", index: 5, pct: 0 }],
+    ["clearHopper", { layer: "A", index: 5 }],
+    ["setHopperAssignments", { hoppers: [{ layer: "A", index: 5, pct: 0 }] }]
+  ];
+  for (const recipe of ["current", "next"]) for (const [command, args] of edits) {
+    const h = boot();
+    h.dispatch("setHopperAssignments", { recipe, hoppers: [
+      { layer: "A", index: 0, resin: "" }, { layer: "A", index: 1, resin: "", pct: 0 },
+      { layer: "A", index: 3, resin: "MAIN", pct: 97 }, { layer: "A", index: 5, resin: "MB", pct: 3 }
+    ] });
+    const pcts = () => [0, 1, 2, 3, 4, 5].map(i => h.hopper(recipe, "A", i).pct);
+    assert.deepEqual(pcts(), set.map(([, pct]) => pct), `${command} on ${recipe} did not start from the case`);
+    assert.equal(h.dispatch(command, Object.assign({ recipe }, args)).ok, true);
+    assert.deepEqual(pcts(), [0, 0, 0, 100, 0, 0], `${command} on ${recipe}`);
+    assert.equal(h.dispatch("undo", { recipe }).ok, true);
+    assert.deepEqual(pcts(), set.map(([, pct]) => pct), `${command} on ${recipe}: undo`);
+  }
+});
+
+test("setHopperBlend takes the difference from the hopper holding the most, in one edit", () => {
   const h = boot();
   emptyH1Layer(h);
   const result = h.dispatch("setHopperBlend", Object.assign({}, CUR, { index: 2, pct: 5 }));
@@ -352,6 +377,16 @@ test("setHopperBlend with an empty H1 takes the difference from the first hopper
   // Undo restores both hoppers together.
   assert.equal(h.dispatch("undo", { recipe: "current" }).ok, true);
   assert.deepEqual(h.state.layers[0].hoppers.map(x => x.pct), [0, 0, 5, 85, 10, 0]);
+});
+
+test("setHopperAssignments: a list that names H1 beside the others is written as it is", () => {
+  const h = boot();
+  const result = h.dispatch("setHopperAssignments", { recipe: "current", hoppers: [
+    { layer: "A", index: 0, pct: 20 }, { layer: "A", index: 1, pct: 50 }, { layer: "A", index: 2, resin: "NEW", pct: 30 }
+  ] });
+  assert.equal(result.ok, true);
+  assert.deepEqual(h.state.layers[0].hoppers.map(x => x.pct), [20, 50, 30, 0, 0, 0]);
+  assert.equal(h.recipeEditHistory.current.undo.length, 1);
 });
 
 test("setHopperBlend refuses, untouched, when the balance hopper cannot cover the difference", () => {
@@ -795,7 +830,7 @@ test("a Next no-op or failure does not leave a working copy behind either", () =
   const h = boot();
   assert.equal(h.dispatch("setHopperResin", Object.assign({}, NXT, { index: 3, resin: "" })).changed, false);
   assert.equal(h.working(), null);
-  assert.equal(h.dispatch("setHopperBlend", Object.assign({}, NXT, { index: 0, pct: 5 })).code, "h1_derived");
+  assert.equal(h.dispatch("setHopperBlend", Object.assign({}, NXT, { index: 0, pct: 5 })).code, "blend_total", "an empty plan has nothing else to hold the 95");
   assert.equal(h.dispatch("setHopperResin", { recipe: "next", layer: "Z", index: 0, resin: "X" }).code, "unknown_layer");
   assert.equal(h.dispatch("clearHopper", Object.assign({}, NXT, { index: 4 })).changed, false);
   assert.equal(h.dispatch("setSource", Object.assign({}, NXT, { index: 4, source: "X" })).code, "no_resin");
@@ -858,7 +893,6 @@ test("every failure leaves state, history and the save log untouched", () => {
   const saves = h.log.saves;
   const attempts = [
     ["setHopperResin", { recipe: "current", layer: "Z", index: 0, resin: "X" }],
-    ["setHopperBlend", Object.assign({}, CUR, { index: 0, pct: 1 })],
     ["setHopperBlend", Object.assign({}, CUR, { index: 2, pct: 99 })],
     ["setSource", Object.assign({}, CUR, { index: 5, source: "X" })],
     ["undo", { recipe: "current" }],
@@ -1911,14 +1945,14 @@ test("setHopperAssignments IS Station's hopper edit over a selection: each liste
   assert.equal(h.hopper("current", "B", 3).resinName, "");
 });
 
-test("setHopperAssignments is checked whole before anything is written: H1's blend is derived, a layer that would not total is refused with the total, an unknown position refuses the list; on Next a refusal materializes no plan and a write reaches only the plan", () => {
+test("setHopperAssignments is checked whole before anything is written: a layer that would not total is refused with the total, an unknown position refuses the list; on Next a refusal materializes no plan and a write reaches only the plan", () => {
   const h = boot();
   const json = h.stateJson();
-  const h1 = h.dispatch("setHopperAssignments", { recipe: "current", hoppers: [{ layer: "A", index: 1, resin: "X" }, { layer: "A", index: 0, pct: 50 }] });
-  assert.deepEqual([h1.ok, h1.code], [false, "h1_derived"]);
+  const short6 = h.dispatch("setHopperAssignments", { recipe: "current", hoppers: [{ layer: "A", index: 1, resin: "X", pct: 40 }].concat([0, 2, 3, 4, 5].map(index => ({ layer: "A", index, pct: 10 }))) });
+  assert.deepEqual([short6.ok, short6.code], [false, "blend_total"], "every hopper listed, and 90 between them");
   assert.equal(h.stateJson(), json, "the resin listed first was not written");
   const h1Resin = h.dispatch("setHopperAssignments", { recipe: "current", hoppers: [{ layer: "A", index: 0, resin: "H1-RESIN" }] });
-  assert.equal(h1Resin.ok, true, "H1's resin is not derived");
+  assert.equal(h1Resin.ok, true, "H1 takes a resin on its own");
   assert.equal(h.hopper("current", "A", 0).resinName, "H1-RESIN");
   const after = h.stateJson();
   // Two blends on one layer are checked together: 70 + 40 over the layer.
@@ -1936,7 +1970,7 @@ test("setHopperAssignments is checked whole before anything is written: H1's ble
   assert.notEqual(h.hopper("current", "B", 1).resinName, "NEVER");
   // Next: a refusal leaves no working plan behind; a write reaches only the plan.
   const planned = boot();
-  assert.equal(planned.dispatch("setHopperAssignments", { recipe: "next", hoppers: [{ layer: "A", index: 0, pct: 10 }] }).code, "h1_derived");
+  assert.equal(planned.dispatch("setHopperAssignments", { recipe: "next", hoppers: [{ layer: "A", index: 0, pct: 10 }] }).code, "blend_total");
   assert.equal(planned.working(), null, "a refused plan edit materialized a plan");
   const plan = planned.dispatch("setHopperAssignments", { recipe: "next", hoppers: [{ layer: "A", index: 1, resin: "PLAN-1", pct: 30 }] });
   assert.equal(plan.ok, true);

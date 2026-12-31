@@ -224,12 +224,12 @@ test("the Edit panel is two rows above the grid: values/apply, then selection an
   assert.doesNotMatch(desktopTemplate, /splitsBulkSteps/);
 });
 
-test("Empty cells empties only the selected hoppers and recomputes each affected layer's derived H1", () => {
+test("Empty cells empties only the selected hoppers and brings each affected layer back to 100", () => {
   assert.match(splitsArea, /clearCellsButton\?\.addEventListener\("click", emptySelectedCells\);/);
   assert.match(splitsArea, /ref\.hopper\.resinName = "";\s*\n\s*ref\.hopper\.track = false;/);
   // H1's percentage is derived, never cleared directly.
   assert.match(splitsArea, /if \(ref\.hi > 0\)\{\s*\n\s*ref\.hopper\.pct = 0;/);
-  assert.match(splitsArea, /touchedLayers\.forEach\(L=>\{\s*\n\s*recomputeAutoH1\(L\);/);
+  assert.match(splitsArea, /touchedLayers\.forEach\(\(indexes, L\)=>\{\s*\n\s*rebalanceLayer\(L, indexes\);/);
   // Disabled state moved from "nothing selected" to "nothing to empty" -
   // see recipe-empty-cells.test.js.
   assert.match(splitsArea, /if \(clearCellsButton\) clearCellsButton\.disabled = rearrangingNow \|\| emptyable === 0;/);

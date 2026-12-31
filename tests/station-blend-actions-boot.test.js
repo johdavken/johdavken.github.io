@@ -322,7 +322,6 @@ function boot(options) {
         for (const entry of args.hoppers) {
           const h = layerOf(entry.layer) && layerOf(entry.layer).hoppers[entry.index];
           if (!h) return contract.failure("unknown_layer");
-          if ("pct" in entry && entry.index === 0) return contract.failure("h1_derived");
         }
         for (const entry of args.hoppers) {
           const layer = layerOf(entry.layer);
@@ -800,7 +799,7 @@ test("Enter in either field applies; Cancel, Escape in a field and Escape on the
   assert.equal(s.applyControl().disabled, false);
   s.applyControl().click();
   assert.equal(layerCalls(s).length, 2, "a percentage over an H1 is refused here, not asked");
-  assert.match(s.status.textContent, /H1's percentage is calculated from the other hoppers: deselect H1, or leave the percentage as no change\./);
+  assert.match(s.status.textContent, /H1's percentage is set on its own row: deselect H1, or leave the percentage as no change\./);
   assert.equal(s.badge("A", 0).getAttribute("aria-pressed"), "true", "the selection stands for the operator to fix");
   s.typeIn(s.pctInput(), "");
   s.typeIn(s.resinInput(), "H1-OK");

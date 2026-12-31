@@ -4,12 +4,14 @@
  * resin cell and a blend cell - the form hides those two cells on every
  * row and stands a field in each one's place, seeded with the value
  * shown: the resin as a text field with the catalog's suggestions under
- * it (slate-resin-search.js's attach), the blend as a number field, and
- * H1's blend as a live preview of what the layer's others leave it, since
- * that blend is the application's to derive. The draft lives here, as
- * text, exactly as typed; slate-recipe-draft.js says what it changes.
+ * it (slate-resin-search.js's attach) and the blend as a number field.
+ * As a blend is typed the hopper holding the most in that layer takes up
+ * the difference, in its own field, so what Apply will send is what
+ * shows (slate-recipe-draft.js settle). The draft lives here, as text,
+ * exactly as typed; slate-recipe-draft.js says what it changes.
  *
- * Keys: Enter moves on - resin to blend, blend to the next row's resin,
+ * Keys: Enter moves on - resin to blend, blend to the next row's resin
+ * (passing H1's blend, which is mostly what the others leave it),
  * the last field to whatever the section names (Apply); a suggestion
  * chosen with Enter moves on the same way. Tab is the browser's. Escape
  * is the section's (it closes an open list first, in the search). A
@@ -44,8 +46,6 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function (draftModule, searchModule) {
   "use strict";
 
-  const EMPTY = "—";
-  const H1_TITLE = "Calculated from hoppers 2–6 as you type";
   const CHANGED_UNDERNEATH = "changed in the application while you were editing; what you are entering here has not been applied.";
 
   function element(doc, name, className, attributes) {
@@ -60,11 +60,6 @@
     else node.setAttribute("hidden", "");
   }
 
-  function formatPct(value) {
-    if (value === null || !Number.isFinite(value)) return EMPTY;
-    return `${Number.isInteger(value) ? value : Math.round(value * 10) / 10}%`;
-  }
-
   /**
    * @param {Document} doc
    * @param {object} body        the section's body: { recipe, rows: Map(key -> entry), el }
@@ -74,6 +69,7 @@
    * @param {function} options.resins   () => the catalog
    * @param {function} [options.sameResin]  slate-source.js's comparison
    * @param {function} [options.validate]   the application's validateHopperPercentages
+   * @param {function} [options.balance]    the application's balanceHopperBlends
    * @param {function} [options.onChange]   after any field moved
    * @param {function} [options.onLast]     Enter on the last field
    * @param {function} [options.onPick]     after the selection moved
@@ -86,12 +82,15 @@
     const onPick = typeof settings.onPick === "function" ? settings.onPick : () => {};
     const sameResin = typeof settings.sameResin === "function" ? settings.sameResin : null;
     const validate = typeof settings.validate === "function" ? settings.validate : null;
+    const balance = typeof settings.balance === "function" ? settings.balance : null;
     const model = settings.model || null;
     const plain = !!settings.plain;
     let base = settings.base || {};
     const draft = draftModule.draftFrom(base);
     const fields = [];          // in tab order: { key, kind, input, entry }
-    const byKey = new Map();    // key -> { entry, resin, pct, preview, search }
+    const byKey = new Map();    // key -> { entry, resin, pct, search }
+    const typed = new Map();    // key -> the blend last typed, filled or blanked here
+    let typing = null;          // the blend being typed: { key, start: the layer's texts before it }
     const picked = new Set();   // the selection, by key
     let anchor = null;          // the last key picked alone, for a Shift run
     let destroyed = false;
@@ -101,32 +100,57 @@
     function advanceFrom(input) {
       const at = fields.findIndex(field => field.input === input);
       if (at < 0) return;
-      const next = fields[at + 1];
+      const next = fields.slice(at + 1).find(field => !field.passed);
       if (!next) { onLast(); return; }
       if (typeof next.input.focus === "function") next.input.focus();
       if (typeof next.input.select === "function") next.input.select();
     }
 
-    // H1's preview follows the layer's others - but only once H1 has a
-    // resin: an empty hopper reads "—", as its cell does, not "100%".
-    function paintH1() {
+    function layerKeys(layerId) {
+      return Object.keys(base).filter(key => base[key].layer === layerId);
+    }
+
+    /* A blend typed. Every keystroke starts from the layer as it stood
+     * when typing in this field began: "25" passes through "2", and what
+     * a field passes through must not move a share between the others. */
+    function typePct(key, value) {
+      const keys = layerKeys(base[key].layer);
+      if (!typing || typing.key !== key) typing = { key, start: new Map(keys.map(each => [each, draft[each].pct])) };
+      for (const each of keys) draft[each].pct = typing.start.get(each);
+      draft[key].pct = value;
+      wrote([key]);
+      draftModule.settle(base, draft, [key], balance, typed);
+    }
+
+    // What the operator entered, by hand or by a fill or a clear.
+    function wrote(keys) {
+      for (const key of keys) {
+        const pct = draftModule.pctOf(draft[key].pct);
+        if (Number.isNaN(pct)) typed.delete(key);
+        else typed.set(key, pct);
+      }
+    }
+
+    // Several blends entered at once, each layer balanced around its own.
+    function settleTogether(keys) {
+      typing = null;
+      wrote(keys);
+      const layers = new Map();
+      for (const key of keys) {
+        const layer = base[key].layer;
+        if (!layers.has(layer)) layers.set(layer, []);
+        layers.get(layer).push(key);
+      }
+      for (const group of layers.values()) draftModule.settle(base, draft, group, balance, typed);
+    }
+
+    // The fields show the draft. An H1 with no resin shows no blend, as
+    // its cell does not, unless one was typed there.
+    function paintBlends() {
       for (const [key, slot] of byKey) {
-        if (!slot.preview) continue;
-        const derived = draftModule.derivedH1(base, draft, base[key].layer);
-        const assigned = String(draft[key].resin || "").trim() !== "";
-        const shown = assigned ? formatPct(derived.value) : EMPTY;
-        // The "%" in its own span, as the other blends' is (a phone sets it small).
-        slot.preview.textContent = shown;
-        if (shown.endsWith("%")) {
-          slot.preview.textContent = "";
-          slot.preview.appendChild(doc.createTextNode(shown.slice(0, -1)));
-          const unit = doc.createElement("span");
-          unit.className = "slate-hopper__draft-unit";
-          unit.setAttribute("aria-hidden", "true");
-          unit.textContent = "%";
-          slot.preview.appendChild(unit);
-        }
-        slot.preview.classList.toggle("is-over", derived.over);
+        const waiting = base[key].index === 0 && !typed.has(key) && String(draft[key].resin || "").trim() === "";
+        const text = waiting ? "" : draft[key].pct;
+        if (slot.pct.value !== text) slot.pct.value = text;
       }
     }
 
@@ -134,10 +158,8 @@
       const problems = new Map(draftModule.problemsFor(base, draft).map(problem => [problem.key, problem.message]));
       for (const [key, slot] of byKey) {
         const message = problems.get(key) || null;
-        if (slot.pct) {
-          if (message) slot.pct.setAttribute("aria-invalid", "true");
-          else slot.pct.removeAttribute("aria-invalid");
-        }
+        if (message) slot.pct.setAttribute("aria-invalid", "true");
+        else slot.pct.removeAttribute("aria-invalid");
         if (slot.foreign) continue;
         slot.entry.note.textContent = message || "";
         show(slot.entry.note, !!message);
@@ -149,26 +171,37 @@
     // what will be sent is marked on the field too.
     function paintDrafted() {
       for (const [key, slot] of byKey) {
-        const change = draftModule.changesFor({ [key]: base[key] }, { [key]: draft[key] }, sameResin)[0] || {};
+        const own = { [key]: draft[key] };
+        const change = draftModule.shownChanges(draftModule.changesFor({ [key]: base[key] }, own, sameResin), own)[0] || {};
         slot.entry.row.classList.toggle("is-pending", change.resin !== undefined || change.pct !== undefined);
         if (!plain) continue;
         slot.resin.classList.toggle("is-drafted", change.resin !== undefined);
-        if (slot.pct) slot.pct.classList.toggle("is-drafted", change.pct !== undefined);
+        slot.pct.classList.toggle("is-drafted", change.pct !== undefined);
       }
     }
 
     function refresh() {
       if (destroyed) return;
       paintDrafted();
-      paintH1();
+      paintBlends();
       paintProblems();
       onChange();
+    }
+
+    /* A resin entered. Blanking it clears the hopper, so its blend goes
+     * with it; H1 keeps its share, waiting for the next hopper that needs
+     * it (the application's own clear does the same). */
+    function enterResin(key, code) {
+      draft[key].resin = code;
+      if (String(code).trim() !== "" || base[key].index === 0 || draft[key].pct === "") return;
+      draft[key].pct = "";
+      settleTogether([key]);
     }
 
     for (const [key, entry] of body.rows) {
       const start = draft[key];
       if (!start) continue;
-      const slot = { entry, resin: null, pct: null, preview: null, search: null, foreign: false };
+      const slot = { entry, resin: null, pct: null, search: null, foreign: false };
       const wrapper = element(doc, "div", "slate-combobox slate-hopper__draft");
       const resin = element(doc, "input", "slate-hopper__draft-resin", {
         type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "characters", enterkeyhint: "next", maxlength: String(searchModule.CODE_MAX),
@@ -181,43 +214,37 @@
       slot.resin = resin;
       slot.search = searchModule.attach(doc, resin, {
         resins, host: wrapper, id: `slate-draft-${body.recipe}-${entry.layer}-${entry.index}`, touch: !!settings.touch, view: settings.view || null,
-        onChoose: code => { draft[key].resin = code; if (code === "" && slot.pct) { slot.pct.value = ""; draft[key].pct = ""; } refresh(); advanceFrom(resin); }
+        onChoose: code => { enterResin(key, code); refresh(); advanceFrom(resin); }
       });
       fields.push({ key, kind: "resin", input: resin, entry });
       resin.addEventListener("input", () => {
-        draft[key].resin = resin.value;
-        if (String(resin.value).trim() === "" && slot.pct) { slot.pct.value = ""; draft[key].pct = ""; }
+        enterResin(key, resin.value);
         refresh();
       });
 
       show(entry.cells.pct, false);
-      if (entry.index === 0) {
-        const preview = element(doc, "span", "slate-hopper__draft-h1", { title: H1_TITLE, "data-slate-draft": "h1" });
-        entry.row.insertBefore(preview, entry.cells.pct.nextSibling);
-        slot.preview = preview;
+      const pct = element(doc, "input", "slate-hopper__draft-pct", {
+        type: "text", inputmode: "decimal", enterkeyhint: "next", autocomplete: "off", "aria-label": `Blend for ${entry.hopper}`, "data-slate-draft": "pct"
+      });
+      pct.value = start.pct;
+      // Plain, the blend carries its "%" as the cell does - hidden with
+      // the blend's placeholder while there is none (recipe.css).
+      if (plain) {
+        pct.setAttribute("placeholder", " ");
+        const holder = element(doc, "span", "slate-hopper__draft-pctwrap");
+        holder.appendChild(pct);
+        const unit = element(doc, "span", "slate-hopper__draft-unit", { "aria-hidden": "true" });
+        unit.textContent = "%";
+        holder.appendChild(unit);
+        entry.row.insertBefore(holder, entry.cells.pct.nextSibling);
+        slot.holder = holder;
       } else {
-        const pct = element(doc, "input", "slate-hopper__draft-pct", {
-          type: "text", inputmode: "decimal", enterkeyhint: "next", autocomplete: "off", "aria-label": `Blend for ${entry.hopper}`, "data-slate-draft": "pct"
-        });
-        pct.value = start.pct;
-        // Plain, the blend carries its "%" as the cell does - hidden with
-        // the blend's placeholder while there is none (recipe.css).
-        if (plain) {
-          pct.setAttribute("placeholder", " ");
-          const holder = element(doc, "span", "slate-hopper__draft-pctwrap");
-          holder.appendChild(pct);
-          const unit = element(doc, "span", "slate-hopper__draft-unit", { "aria-hidden": "true" });
-          unit.textContent = "%";
-          holder.appendChild(unit);
-          entry.row.insertBefore(holder, entry.cells.pct.nextSibling);
-          slot.holder = holder;
-        } else {
-          entry.row.insertBefore(pct, entry.cells.pct.nextSibling);
-        }
-        slot.pct = pct;
-        fields.push({ key, kind: "pct", input: pct, entry });
-        pct.addEventListener("input", () => { draft[key].pct = pct.value; refresh(); });
+        entry.row.insertBefore(pct, entry.cells.pct.nextSibling);
       }
+      slot.pct = pct;
+      fields.push({ key, kind: "pct", input: pct, entry, passed: entry.index === 0 });
+      pct.addEventListener("input", () => { typePct(key, pct.value); refresh(); });
+      pct.addEventListener("blur", () => { typing = null; });
       byKey.set(key, slot);
       entry.row.classList.add("is-drafting");
     }
@@ -280,12 +307,8 @@
       const keys = [...picked];
       const moved = draftModule.fillInto(base, draft, keys, values);
       if (!moved) return 0;
-      for (const key of keys) {
-        const slot = byKey.get(key);
-        if (!slot) continue;
-        slot.resin.value = draft[key].resin;
-        if (slot.pct) slot.pct.value = draft[key].pct;
-      }
+      for (const key of keys) if (byKey.has(key)) byKey.get(key).resin.value = draft[key].resin;
+      if (String(values.pct == null ? "" : values.pct).trim() !== "") settleTogether(keys.filter(key => draftModule.takesBlend(base, keys, key)));
       refresh();
       return moved;
     }
@@ -305,12 +328,16 @@
     function blank(keys) {
       if (destroyed) return 0;
       let moved = 0;
+      const blanked = [];
       for (const key of keys) {
         const slot = byKey.get(key);
         if (!slot) continue;
         if (String(draft[key].resin || "") !== "") { draft[key].resin = ""; slot.resin.value = ""; moved += 1; }
-        if (slot.pct && String(draft[key].pct || "") !== "") { draft[key].pct = ""; slot.pct.value = ""; moved += 1; }
+        if (base[key].index === 0) continue;
+        if (String(draft[key].pct || "") !== "") { draft[key].pct = ""; moved += 1; }
+        blanked.push(key);
       }
+      if (moved && blanked.length) settleTogether(blanked);
       if (moved) refresh();
       return moved;
     }
@@ -339,16 +366,22 @@
     /* A publish moved a slot under an always-open form (a desktop's
      * Recipe): a slot not typed in takes the new value, field and base
      * alike, and says nothing; one typed in keeps what was typed and is
-     * rebased and marked, as rebase() does. */
+     * rebased and marked, as rebase() does. Where the layer's blends were
+     * being edited it is balanced again around the new value - never out
+     * of what was typed. */
     function follow(key, next) {
       const slot = byKey.get(key);
       if (!slot || !base[key]) return false;
       const touched = draftModule.changesFor({ [key]: base[key] }, { [key]: draft[key] }, sameResin).length > 0;
+      typing = null;
       if (touched) { rebase(key, next); return false; }
+      const keys = layerKeys(base[key].layer);
+      const edited = keys.some(each => draftModule.pctOf(draft[each].pct) !== base[each].pct);
       base = draftModule.rebase(base, key, next);
       draft[key] = draftModule.draftFrom({ [key]: base[key] })[key];
       slot.resin.value = draft[key].resin;
-      if (slot.pct) slot.pct.value = draft[key].pct;
+      if (edited) draftModule.settle(base, draft, keys.filter(each => each === key || typed.has(each)), balance);
+      else for (const each of keys) typed.delete(each);
       refresh();
       return true;
     }
@@ -370,8 +403,7 @@
         const wrapper = slot.resin.parentNode;
         if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
         if (slot.holder && slot.holder.parentNode) slot.holder.parentNode.removeChild(slot.holder);
-        else if (slot.pct && slot.pct.parentNode) slot.pct.parentNode.removeChild(slot.pct);
-        if (slot.preview && slot.preview.parentNode) slot.preview.parentNode.removeChild(slot.preview);
+        else if (slot.pct.parentNode) slot.pct.parentNode.removeChild(slot.pct);
         show(slot.entry.cells.resin, true);
         show(slot.entry.cells.pct, true);
         slot.entry.row.classList.remove("is-drafting", "is-changed-underneath", "is-picked", "is-pending");
@@ -385,12 +417,13 @@
     }
 
     paintDrafted();
-    paintH1();
+    paintBlends();
     paintProblems();
 
     return Object.freeze({
       recipe: body.recipe,
       changes: () => draftModule.changesFor(base, draft, sameResin),
+      shownChanges: () => draftModule.shownChanges(draftModule.changesFor(base, draft, sameResin), draft),
       problems: () => draftModule.problemsFor(base, draft),
       totals: () => draftModule.totalsFor(base, draft, model, validate),
       draft: () => JSON.parse(JSON.stringify(draft)),
@@ -412,5 +445,5 @@
     });
   }
 
-  return Object.freeze({ EMPTY, H1_TITLE, CHANGED_UNDERNEATH, formatPct, create });
+  return Object.freeze({ CHANGED_UNDERNEATH, create });
 });

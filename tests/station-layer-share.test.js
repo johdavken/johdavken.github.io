@@ -736,7 +736,7 @@ test("entering Blend Edit keeps every share in its slot, editable, in the same b
   assert.equal(s.modeOn(), true);
   // The card's own blend field still works beside it.
   const card = s.cards()[0];
-  const blend = card.querySelectorAll("input").find(i => /blend percentage/.test(i.getAttribute("aria-label") || "") && !i.hasAttribute("readonly"));
+  const blend = card.querySelectorAll("input").find(i => /^[A-Z]2 blend percentage/.test(i.getAttribute("aria-label") || ""));
   assert.ok(blend, "the card lost its editable blend field");
   blend.focus();
   type(blend, 35);
@@ -781,7 +781,7 @@ test("the focused layer's share is edited in its header as well, and the open ed
   assert.equal(JSON.stringify(hopperPcts(s)), blendsBefore);
   assert.equal(s.machine.getAttribute("data-focus-layer"), "B", "the share edit closed the layer");
   // The editor's own blend field still commits as before.
-  const blend = editor.querySelectorAll("input").find(i => /blend percentage/.test(i.getAttribute("aria-label") || "") && !i.hasAttribute("readonly"));
+  const blend = editor.querySelectorAll("input").find(i => /^[A-Z]2 blend percentage/.test(i.getAttribute("aria-label") || ""));
   assert.ok(blend);
   blend.focus();
   type(blend, 35);
